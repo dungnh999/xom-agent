@@ -1,0 +1,8 @@
+.git
+.env
+.cache
+docs
+frontend/node_modules
+frontend/dist
+test-results
+xom-agent-full-ui.html

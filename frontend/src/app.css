@@ -1,0 +1,43 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./prototype-layout.css";
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-card: var(--surface);
+  --color-primary: var(--primary);
+  --color-muted-foreground: var(--muted);
+  --color-border: var(--border);
+}
+
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #0008;
+  backdrop-filter: blur(3px);
+}
+
+.dialog-content {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: min(calc(100% - 28px), 560px);
+  z-index: 51;
+  transform: translate(-50%, -50%);
+}
+
+.overlay { border: 0; }
+.sidebar-footer b { font-size: 11px; }
+.panel-min { min-height: 200px; }
+.placeholder-terminal { min-height: 330px; }
+.preview-placeholder { margin-inline: auto; width: 100%; }
+.preview-placeholder.tablet { max-width: 768px; }
+.preview-placeholder.mobile { max-width: 390px; }
+
+@media (max-width: 600px) {
+  .shell:not(.menu-open) .sidebar { visibility: hidden; }
+  .topbar .spacer { min-width: 0; }
+}
