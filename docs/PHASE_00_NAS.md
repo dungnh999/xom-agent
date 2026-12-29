@@ -4,6 +4,8 @@ Máy đích là DS220+ chạy DSM 7.4.1, amd64, 2 cores, RAM 10 GB. Dùng termin
 
 ## 1. Đồng bộ gói source
 
+Nếu thư mục triển khai là Git checkout đã trỏ đến repository, cập nhật bằng `git pull --ff-only` trong `/volume1/docker/xom-agent`. Nếu NAS dùng source từ gói tar trước đó, dùng lại quy trình dưới đây hoặc đồng bộ riêng file Compose đã sửa để thử lại sandbox.
+
 Chạy trong PowerShell tại thư mục xóm-agent trên Windows. Gói chỉ chứa file cần để build hai image, các tài liệu thực hiện và cấu hình ví dụ.
 
 ```powershell
@@ -41,7 +43,11 @@ tar -xzf xom-agent-phase00-source.tar.gz
 
 ## 2. Kiểm tra sandbox trước đăng nhập
 
-Chạy cả khối dưới đây trên NAS. Ghi thêm phiên bản DSM từ giao diện quản trị.
+Compose trên DSM dùng giới hạn RAM và số tiến trình. App giữ 256 MB RAM, mỗi Codex smoke giữ 2 GB RAM. Bản này bỏ cả hai CPU CFS quota từng khai báo trong Compose và để CPU theo lịch của máy chủ. Chạy một agent mỗi lượt, lần lượt theo các bước bên dưới.
+
+Ở lần thử đầu, DSM build được image `xom-agent-codex-phase00:0.180.0` nhưng Docker từ chối tạo container với lỗi `NanoCPUs can not be set, as your kernel does not support CPU CFS scheduler or the cgroup is not mounted.` Sandbox chưa khởi chạy.
+
+Chạy cả khối dưới đây trên NAS sau khi cập nhật `compose.yaml`. Nếu image đã có trên NAS, lệnh dùng lại image đó. Ghi thêm phiên bản DSM từ giao diện quản trị.
 
 ```sh
 (
@@ -51,16 +57,17 @@ Chạy cả khối dưới đây trên NAS. Ghi thêm phiên bản DSM từ giao
   uname -r
   docker version --format 'Docker server {{.Server.Version}} ({{.Server.Os}}/{{.Server.Arch}})'
   docker compose version
-  docker compose -p xom-agent-phase00 --profile phase00 config --quiet
-  docker compose -p xom-agent-phase00 --profile phase00 build codex-01
+  docker compose -f compose.yaml -p xom-agent-phase00 --profile phase00 config --quiet
+  docker image inspect xom-agent-codex-phase00:0.180.0 >/dev/null 2>&1 ||
+    docker compose -f compose.yaml -p xom-agent-phase00 --profile phase00 build codex-01
   sandbox_exit=0
-  docker compose -p xom-agent-phase00 --profile phase00 run --rm --no-deps -T codex-01 sandbox || sandbox_exit=$?
+  docker compose -f compose.yaml -p xom-agent-phase00 --profile phase00 run --rm --no-deps -T codex-01 sandbox || sandbox_exit=$?
   printf 'sandbox_exit=%s\n' "$sandbox_exit"
   exit "$sandbox_exit"
 )
 ```
 
-Kết quả đạt gồm `x86_64`, dòng `PASS · sandbox read-only chặn ghi trong workspace kiểm thử.` và `sandbox_exit=0`. Phép thử dùng CLI 0.180.0 dưới UID/GID 1000, root filesystem read-only, workspace tmpfs và giới hạn 1.5 CPU, 2 GB RAM, 128 tiến trình.
+Kết quả đạt ở bước này gồm `x86_64`, dòng `PASS · sandbox read-only chặn ghi trong workspace kiểm thử.` và `sandbox_exit=0`. Phép thử dùng CLI 0.180.0 dưới UID/GID 1000, root filesystem read-only, workspace tmpfs và giới hạn 2 GB RAM, 128 tiến trình.
 
 **Nếu sandbox FAIL, dừng tại đây đối với Codex runtime.** Ghi DSM, kernel, Docker/Compose, dòng lỗi và exit code. Docker Desktop hiện trả `Bubblewrap không tạo được namespace trong container.` và exit 1. Kết quả này chưa xác định khả năng tương thích trên DSM.
 

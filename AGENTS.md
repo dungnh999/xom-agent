@@ -11,7 +11,7 @@
 - Synology DS220+, DSM 7.4.1, Linux amd64, 2 cores, RAM 10 GB. Đường dẫn triển khai là `/volume1/docker/xom-agent`. Dùng Docker Compose và truy cập riêng qua LAN hoặc Tailscale.
 - Stack V1 gồm React, TypeScript, Vite, Tailwind CSS, shadcn/ui, Lucide, Go, SQLite WAL, SSE, xterm.js, Git và Codex CLI. Giữ hệ thống gọn và chạy trên NAS.
 - Dùng API thật cho trạng thái nghiệp vụ. Khi thiếu dữ liệu, hiển thị trống, đang tải, lỗi, offline hoặc chưa hỗ trợ. Tiếng Việt và English, bàn phím, focus rõ và các chế độ Dark, Light, System thuộc phạm vi V1.
-- Mặc định runtime V1 chạy một agent, tối đa hai agent cấu hình được, 4 GB RAM, 1.5 cores, ba lần thử lại và tự khởi động lại. Giới hạn của container smoke Phase 00 là 2 GB riêng.
+- Mặc định runtime V1 chạy một agent, tối đa hai agent cấu hình được, 4 GB RAM, ba lần thử lại và tự khởi động lại. Mục tiêu 1.5 cores chỉ áp dụng trên nền tảng hỗ trợ CPU quota. Compose trên DSM giữ giới hạn 2 GB RAM riêng cho mỗi Codex smoke và chạy từng lượt tuần tự.
 
 ## Ranh giới thực thi
 

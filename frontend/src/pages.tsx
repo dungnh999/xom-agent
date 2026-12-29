@@ -187,7 +187,7 @@ function Settings({ theme, setTheme }: ThemeProps) {
       <div className="grid two">
         <Panel title="Runtime">
           <div className="kv">
-            <div><span>Giới hạn mỗi Codex smoke</span><b>1.5 cores · 2 GB</b></div>
+            <div><span>Giới hạn RAM mỗi Codex smoke</span><b>2 GB</b></div>
             <div><span>Môi trường</span><b>Phase 00</b></div>
           </div>
         </Panel>
