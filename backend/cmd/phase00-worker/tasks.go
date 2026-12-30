@@ -200,8 +200,12 @@ func (w *worker) writeTask(record workerrpc.Result) error {
 	return d.Sync()
 }
 
+func taskContext(parent context.Context, start time.Time, input workerrpc.Request) (context.Context, context.CancelFunc) {
+	return context.WithDeadline(parent, start.Add(time.Duration(input.Timeout)*time.Second))
+}
+
 func (w *worker) runTask(ctx context.Context, lock *os.File, job phase00.Result, input workerrpc.Request, start time.Time) {
-	ctx, cancel := context.WithDeadline(ctx, start.Add(time.Duration(input.Timeout)*time.Second))
+	ctx, cancel := taskContext(ctx, start, input)
 	defer cancel()
 	code, contained := w.execute(ctx, phase00.Result{ID: job.ID, Action: "check"})
 	w.mu.Lock()

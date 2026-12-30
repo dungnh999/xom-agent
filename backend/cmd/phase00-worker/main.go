@@ -208,7 +208,7 @@ func (w *worker) start(action string) (phase00.Result, int) {
 	if action == "sandbox" {
 		w.sandboxOK = false
 	}
-	go w.run(ctx, lock, job)
+	go w.runPhase00(ctx, lock, job)
 	return job, http.StatusAccepted
 }
 
@@ -273,7 +273,8 @@ func (w *worker) peerJobExists() (bool, error) {
 	return false, nil
 }
 
-func (w *worker) run(ctx context.Context, lock *os.File, job phase00.Result) {
+// Phase 00 diagnostics only. Pipeline jobs use runTask and the scheduler budget.
+func (w *worker) runPhase00(ctx context.Context, lock *os.File, job phase00.Result) {
 	start := time.Now()
 	limit := 120 * time.Second
 	if job.Action == "probe-timeout" {

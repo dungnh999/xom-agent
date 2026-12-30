@@ -172,7 +172,7 @@ func TestResearchDeadlineFrozenPerRun(t *testing.T) {
 	if err != nil || len(agents) != 6 {
 		t.Fatal(err)
 	}
-	defaults := map[string]int{"leader": 300, "research": 300, "designer": 600, "developer": 900, "qa": 600, "growth": 120}
+	defaults := map[string]int{"leader": 300, "research": 300, "designer": 600, "developer": 900, "qa": 600, "growth": 300}
 	for _, a := range agents {
 		if a.Timeout != defaults[a.ID] || (a.ID == "designer" && a.MockupTimeout != 600) {
 			t.Fatal(a.ID, a.Timeout)
@@ -218,5 +218,48 @@ func TestResearchDeadlineFrozenPerRun(t *testing.T) {
 	}
 	if !errors.Is(s.changeTask(ctx, task.ID, true), errState) {
 		t.Fatal("retry beyond cap")
+	}
+}
+
+func TestExistingResearchPipelineManualRecovery(t *testing.T) {
+	ctx := context.Background()
+	w := &fakeNative{results: make(map[string]workerrpc.Result)}
+	s, closeDB := openRuntime(t, filepath.Join(t.TempDir(), "pipeline.sqlite"), w)
+	defer closeDB()
+	_, err := s.db.Exec(`INSERT INTO project (id,name,kind,requirements,mode,created_at) VALUES ('photos','Editor','idea','contrast','semi_auto',1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.startWorkflow(ctx, "photos"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.db.Exec(`UPDATE runtime_task SET state='passed',output='leader result' WHERE workflow_step=1;
+ UPDATE runtime_task SET state='timed_out',code='deadline',timeout=120,attempt=4,expired_research_run=run_id WHERE workflow_step=2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.workflow(ctx, "photos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := view.Stages[1].ID
+	old := stepTest(t, s, Task{Summary: Summary{ID: id}}, "timed_out")
+	if !old.RecoveryRetry || old.Timeout != 120 || w.starts != 0 {
+		t.Fatal("expected manual recovery")
+	}
+	if err = s.changeTask(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(s.changeTask(ctx, id, true), errState) {
+		t.Fatal("duplicate retry")
+	}
+	run := stepTest(t, s, old, "running")
+	if run.ProjectID != "photos" || run.Attempt != 5 || run.RecoveryRetry || run.runID == old.runID || w.lastStart.Timeout != 300 || w.starts != 1 {
+		t.Fatal("invalid recovery")
+	}
+	w.results[run.runID] = workerrpc.Result{ID: run.runID, State: "timed_out", Code: "deadline"}
+	stepTest(t, s, run, "timed_out")
+	if !errors.Is(s.changeTask(ctx, id, true), errState) {
+		t.Fatal("repeated recovery")
 	}
 }

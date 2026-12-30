@@ -313,7 +313,7 @@ func (s *Service) changeTaskAccount(ctx context.Context, id string, retry bool, 
 	now := time.Now().Unix()
 	state, code := "cancelled", "cancel_requested"
 	if retry {
-		if task.Attempt >= 4 || (task.State != "paused" && task.State != "failed" && task.State != "timed_out" && task.State != "cancelled") {
+		if (task.Attempt >= 4 && !task.RecoveryRetry) || (task.State != "paused" && task.State != "failed" && task.State != "timed_out" && task.State != "cancelled") {
 			return errState
 		}
 		if task.revision {

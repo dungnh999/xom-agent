@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"xom-agent/internal/workerrpc"
 )
@@ -84,5 +85,24 @@ func TestDeadlineRequiresCleanup(t *testing.T) {
 	cancel()
 	if state, code := jobOutcome(ctx, "ok", true); state != "cancelled" || code != "cancel_requested" {
 		t.Fatal(state, code)
+	}
+}
+
+func TestRuntimeDeadlineSurvivesOldLimit(t *testing.T) {
+	start := time.Now().Add(-121 * time.Second)
+	for _, seconds := range []int{300, 600, 900, 1800} {
+		input := workerrpc.Request{ID: durableTestID, Action: "start", Instruction: "role", Prompt: "task", Timeout: seconds}
+		if !input.Valid() {
+			t.Fatal("RPC rejected", seconds)
+		}
+		ctx, cancel := taskContext(context.Background(), start, input)
+		deadline, ok := ctx.Deadline()
+		if !ok || ctx.Err() != nil || deadline.Sub(start) != time.Duration(seconds)*time.Second {
+			t.Fatal("early deadline", seconds)
+		}
+		cancel()
+		if ctx.Err() != context.Canceled {
+			t.Fatal("lost cancellation")
+		}
 	}
 }

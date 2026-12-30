@@ -160,3 +160,37 @@ func TestV12TimeoutMigration(t *testing.T) {
 		t.Fatal(err, current, next, designer, mockup)
 	}
 }
+
+func TestV13UpgradeExhaustedResearch(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "v12.sqlite")+"?_foreign_keys=on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, name := range versions[:12] {
+		script, err := migrations.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec(string(script)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = db.Exec(`PRAGMA user_version=12;
+ INSERT INTO runtime_agent(id,name,instruction,enabled,timeout) VALUES ('growth','Growth','Grow',1,120),('research','Research','Check',1,450);
+ INSERT INTO project (id,name,kind,requirements,mode,created_at) VALUES ('photos','Editor','idea','contrast','semi_auto',1);
+ INSERT INTO runtime_task(id,run_id,agent_id,title,prompt,instruction,timeout,state,created_at,updated_at,project_id,workflow_step,attempt,code)
+ VALUES ('task','expired','research','Title','Prompt','Instruction',120,'timed_out',1,2,'photos',2,4,'deadline');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = db.QueryRow(`SELECT count(*) FROM runtime_task t JOIN runtime_agent r ON r.id=t.agent_id JOIN runtime_agent g ON g.id='growth'
+ WHERE t.state='timed_out' AND t.expired_research_run=t.run_id AND t.attempt=4 AND r.timeout=450 AND g.timeout=300`).Scan(&count); err != nil || count != 1 {
+		t.Fatal(err, count)
+	}
+}

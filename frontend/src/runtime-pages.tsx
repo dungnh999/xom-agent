@@ -8,7 +8,7 @@ import { projectLink, projectTasksLink, useHashID } from './route-state';
 
 type Agent = { id: string; name: string; instruction: string; enabled: boolean; timeout: number; mockupTimeout: number; accountId: string };
 type TaskSummary = { id: string; projectId?: string; agentId: string; accountId: string; title: string; state: string; code: string; attempt: number };
-type Task = TaskSummary & { prompt: string; output: string; timeout: number; startedMs: number; durationMs: number; serverMs: number; workerJob: string };
+type Task = TaskSummary & { prompt: string; output: string; timeout: number; startedMs: number; durationMs: number; serverMs: number; workerJob: string; recoveryRetry?: boolean };
 type Event = { id: number; taskId: string; accountId: string; subject?: string; state: string; code: string; occurredAt: number };
 type Account = {
   id: string; enabled: boolean; status: string; checkedAt?: number; sandboxReady?: boolean;
@@ -291,10 +291,11 @@ function SelectedTask({ id }: { id: string }) {
             <TaskClock task={task} />
             {task.code && task.code !== 'ok' && <p>{describe(task.code)}</p>}
             <small>Agent {task.agentId} · Account {task.accountId} · Lượt {task.attempt}</small>
+            {task.recoveryRetry && <small>Research đã hết hạn ở 120 giây. Bạn còn một lượt chạy lại sau cập nhật trên dự án này.</small>}
             <div className="actions">
               {['queued', 'dispatching', 'running', 'paused'].includes(task.state) &&
                 <Button disabled={pending} onClick={() => change('cancel')}>Hủy task</Button>}
-              {task.attempt < 4 && ['paused', 'failed', 'timed_out', 'cancelled'].includes(task.state) &&
+              {(task.attempt < 4 || task.recoveryRetry) && ['paused', 'failed', 'timed_out', 'cancelled'].includes(task.state) &&
                 !['usage_limited', 'chatgpt_login_required'].includes(task.code) &&
                 <Button disabled={pending} onClick={() => change('retry')}>Chạy lại</Button>}
               {task.attempt < 4 && task.state === 'failed' && task.code === 'worker_interrupted' &&

@@ -27,7 +27,7 @@ Mặc định dùng project `xom-agent-phase00` và `/etc/xom-agent/compose.env`
 )
 ```
 
-[Script](../scripts/deploy-workspace-vps.sh) kiểm tra Compose cơ sở và overlay, build app và runner, kiểm tra AppArmor, Seccomp và chạy fixture cách ly. Script dừng app, chép `/data` gồm SQLite WAL, source và Git vào `$HOME/xom-agent-pre-v12.XXXXXXXX/data.tar`, kiểm tra có SQLite, cập nhật Worker native, cài socket runner và kiểm tra hai sandbox. Sau khi kiểm tra JS qua socket đạt, app mở lại cùng volume và chạy migration v12. Cần thấy `passed/ok` cho sandbox 01 và 02, `PASS` của runner và health `{"sqlite":"available"}`. Giữ Worker 02 tắt trong Accounts nếu Owner chưa cấp phép.
+[Script](../scripts/deploy-workspace-vps.sh) kiểm tra Compose cơ sở và overlay, build app và runner, kiểm tra AppArmor, Seccomp và chạy fixture cách ly. Script dừng app, chép `/data` gồm SQLite WAL, source và Git vào `$HOME/xom-agent-pre-v13.XXXXXXXX/data.tar`, kiểm tra có SQLite, cập nhật Worker native, cài socket runner và kiểm tra hai sandbox. Sau khi kiểm tra JS qua socket đạt, app mở lại cùng volume và chạy migration v13. Cần thấy `passed/ok` cho sandbox 01 và 02, `PASS` của runner và health `{"sqlite":"available"}`. Giữ Worker 02 tắt trong Accounts nếu Owner chưa cấp phép.
 
 Nếu preflight hoặc sandbox lỗi, dừng nghiệm thu. Ghi code, job ID, thời điểm và kiểm tra [Phase 00](PHASE_00_VPS.md). Kiểm tra `systemctl status xom-project.socket` và các unit Worker. Nếu lỗi sau khi dừng app, xử lý nguyên nhân rồi chạy lại script. Giữ riêng bản sao đầu tiên. Khi cần quay về phiên bản trước, phục hồi archive trước nâng cấp vào volume mới với app và Worker ở cùng SHA cũ. Đối soát dữ liệu phát sinh sau backup trước khi đổi volume. Rollback trong tab Git chỉ khôi phục source và artifact của dự án.
 
@@ -81,12 +81,12 @@ docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}} {{.PIDs}
 sudo journalctl -u xom-agent-worker@01.service --since '1 hour ago' --no-pager | grep -F 'worker audit' | tail -n 40
 ```
 
-## Kiểm tra timeout Pipeline từ v12
+## Kiểm tra timeout Pipeline từ v13
 
-Cập nhật đồng thời app và Worker theo script trên. Worker cũ từ chối timeout trên 300 giây. Trong Agent Team, mở cấu hình vai trò và nhập 15 đến 1800 giây. Leader và Research mặc định 300, Designer và QA 600, Developer 900, Growth 120. Designer có thêm ô riêng 600 giây cho tạo và sửa mockup. Migration giữ các giá trị tùy chỉnh dưới 120 giây. Giá trị đúng 120 trước đây được xem là mặc định.
+Cập nhật đồng thời app và Worker theo script trên. Worker cũ từ chối timeout trên 300 giây. Trong Agent Team, mở cấu hình vai trò và nhập 15 đến 1800 giây. Leader và Research mặc định 300, Designer và QA 600, Developer 900, Growth 300. Designer có thêm ô riêng 600 giây cho tạo và sửa mockup. Migration giữ các giá trị tùy chỉnh dưới 120 giây. Giá trị đúng 120 trước đây được xem là mặc định.
 
 1. Mở dự án chỉnh sửa ảnh, chọn Research trong Task Board. Ghi lại Job ID trước khi chạy lại. Task cũ có thể thiếu giờ bắt đầu vì Worker cũ không lưu trường này.
-2. Nếu còn lượt, chọn Chạy lại một lần và kiểm tra Task Detail hiện 05:00, thời gian đã chạy và thời hạn. Mỗi lần chạy lại lấy cấu hình mới khi rời hàng đợi. Đổi cấu hình sau khi nhận task không gia hạn lượt đang chạy. Chờ kết quả và kiểm tra PRD chỉ chạy sau khi Research đạt. Nếu đã hết bốn lượt, giữ nguyên lịch sử và dùng dự án thử riêng để nghiệm thu.
+2. Chọn Chạy lại một lần và kiểm tra Task Detail hiện 05:00, thời gian đã chạy và thời hạn. Mỗi lần chạy lại lấy cấu hình mới khi rời hàng đợi. Đổi cấu hình sau khi nhận task không gia hạn lượt đang chạy. Chờ kết quả và kiểm tra PRD chỉ chạy sau khi Research đạt. Riêng Research bước 2 đã hết bốn lượt và đang ở timed_out/deadline với giới hạn 120 giây khi nâng cấp v13, Owner được chạy thêm đúng một lượt trên cùng task. Migration không tự chạy lại. Script kiểm tra RuntimeMaxUSec=infinity và WatchdogUSec=0 cho cả hai Worker trước khi mở hàng đợi. Nếu giá trị khác, kiểm tra systemctl cat và các drop-in trước khi tiếp tục.
 3. Tài khoản đọc journal chạy lệnh dưới đây với Job ID của từng lượt. Đối chiếu account, event, state, code, duration_ms và timeout_seconds. Worker cũ chỉ có duration_ms. Không suy ra vai trò từ action=task nếu chưa khớp Job ID.
 
 ```bash

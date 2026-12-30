@@ -22,7 +22,7 @@ var roles = []struct {
 	seconds  int
 }{
 	{"leader", "Leader", 300}, {"research", "Research", 300}, {"designer", "Designer", 600},
-	{"developer", "Developer", 900}, {"qa", "QA & Security", 600}, {"growth", "Growth", 120},
+	{"developer", "Developer", 900}, {"qa", "QA & Security", 600}, {"growth", "Growth", 300},
 }
 
 var (
@@ -70,7 +70,8 @@ type Summary struct {
 }
 
 type Task struct {
-	WorkerJob string `json:"workerJob"`
+	RecoveryRetry bool   `json:"recoveryRetry,omitempty"`
+	WorkerJob     string `json:"workerJob"`
 	Summary
 	Prompt       string `json:"prompt"`
 	Output       string `json:"output"`
@@ -212,12 +213,16 @@ const taskBudget = `CASE WHEN state='queued' THEN (
  SELECT CASE WHEN runtime_task.workflow_step=5 OR EXISTS(SELECT 1 FROM design_revision WHERE task_id=runtime_task.id)
  THEN a.mockup_timeout ELSE a.timeout END FROM runtime_agent a WHERE a.id=runtime_task.agent_id
 ) ELSE timeout END`
-const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, " + taskBudget + ", started_ms,duration_ms, COALESCE(workflow_step, 0), EXISTS(SELECT 1 FROM design_revision WHERE task_id=runtime_task.id) FROM runtime_task "
+const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, " + taskBudget + `,
+ started_ms, duration_ms,
+ expired_research_run IS run_id AND attempt=4 AND state='timed_out' AND code='deadline',
+ COALESCE(workflow_step, 0), EXISTS(SELECT 1 FROM design_revision WHERE task_id=runtime_task.id)
+ FROM runtime_task `
 
 func scanTask(row *sql.Row) (Task, error) {
 	var t Task
 	t.ServerMS = time.Now().UnixMilli()
-	args := append(summaryFields(&t.Summary), &t.Prompt, &t.Output, &t.runID, &t.instruction, &t.Timeout, &t.StartedMS, &t.DurationMS, &t.workflowStep, &t.revision)
+	args := append(summaryFields(&t.Summary), &t.Prompt, &t.Output, &t.runID, &t.instruction, &t.Timeout, &t.StartedMS, &t.DurationMS, &t.RecoveryRetry, &t.workflowStep, &t.revision)
 	err := row.Scan(args...)
 	t.WorkerJob = t.runID
 	if errors.Is(err, sql.ErrNoRows) {

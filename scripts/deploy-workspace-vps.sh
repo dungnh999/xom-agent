@@ -24,7 +24,7 @@ docker info --format '{{json .SecurityOptions}}' | grep -q 'apparmor'
 docker info --format '{{json .SecurityOptions}}' | grep -q 'seccomp'
 docker build --platform linux/amd64 -f runtime/project/Dockerfile -t xom-project:local .
 python3 scripts/tests/project-runner.py --preflight
-backup=$(mktemp -d "$HOME/xom-agent-pre-v12.XXXXXXXX")
+backup=$(mktemp -d "$HOME/xom-agent-pre-v13.XXXXXXXX")
 printf 'Backup: %s/data.tar\n' "$backup"
 dc stop app
 docker cp "$container:/data/." - > "$backup/data.tar"
@@ -40,6 +40,12 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now xom-project.socket
 dc config --quiet
 for account in 01 02; do
+  unit="xom-agent-worker@$account.service"
+  if [[ $(systemctl show "$unit" -p RuntimeMaxUSec --value) != infinity ||
+        $(systemctl show "$unit" -p WatchdogUSec --value) != 0 ]]; then
+    echo "Check runtime or watchdog overrides for $unit before starting the queue." >&2
+    exit 1
+  fi
   job=$(phase "$account" sandbox | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
   printf 'Sandbox %s · %s\n' "$account" "$job"
   phase "$account" wait "$job"
