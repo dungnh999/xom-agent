@@ -5,6 +5,10 @@ services:
     user: "1000:1000"
     init: true
     read_only: true
+    environment:
+      SQLITE_TMPDIR: /tmp
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=0700,uid=1000,gid=1000
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     ports:

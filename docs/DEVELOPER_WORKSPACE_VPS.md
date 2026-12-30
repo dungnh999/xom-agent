@@ -1,5 +1,24 @@
 # Developer Workspace Advanced trên VPS
 
+## Phục hồi riêng cho app e75cde5 đã dừng ở migration 012
+
+Nếu log báo `disk I/O error: permission denied` và app đã dừng, giữ nguyên container và volume. Dùng tài khoản Docker trên VPS. Xác nhận tên Compose project trong `docker compose ls -a`. Mặc định là `xom-agent-phase00`, có thể đặt `XOM_COMPOSE_PROJECT` nếu khác. Giữ cấu hình bind và port hiện hữu. Kiểm tra thư mục backup đủ chỗ cho toàn bộ /data. Giữ cả bản sao trước deploy.
+
+```bash
+(
+  set -eu
+  cd /opt/xom-agent
+  test "$(git branch --show-current)" = main
+  test -z "$(git status --porcelain)"
+  git pull --ff-only origin main
+  bash scripts/recover-sqlite-vps.sh
+)
+```
+
+Script dùng `/etc/xom-agent/compose.env`, sao lưu /data của container đã dừng vào `$HOME/xom-agent-recovery.XXXXXXXX/data.tar` gồm SQLite và các file WAL nếu có. Có thể đặt `XOM_BACKUP_DIR` tới thư mục riêng đã có sẵn. Script tạo lại riêng app, đối chiếu ID image và tên volume, tạm ngăn vòng restart và chỉ bật lại chính sách restart khi health báo SQLite available. Không chạy script deploy đầy đủ trong bước này. Nếu health lỗi, giữ app dừng, xem log theo ID script in ra và bảo toàn bản sao. Không xóa volume, file WAL hay đổi quyền toàn bộ /data.
+
+Kiểm tra trang Projects, task Research, checkpoint và bản duyệt cũ. SQLite dùng `SQLITE_TMPDIR=/tmp` trên tmpfs riêng 64 MiB, uid/gid 1000, mode 0700, nosuid, nodev, noexec. Root filesystem vẫn chỉ đọc. Lệnh thử local sau `docker compose build app` là `python3 scripts/tests/sqlite-recovery.py` với Python 3.12+ và Docker Compose. Bài thử dùng dữ liệu giả và project Docker riêng.
+
 ## Phạm vi và quyền
 
 Dành cho Ubuntu 24.04 amd64 có app và hai socket Worker tại `/opt/xom-agent`. Người triển khai cần Git, Docker Compose, sudo và quyền ghi bản sao. Tài khoản giám sát chỉ dùng để đo. Owner duyệt trước khi cập nhật máy chủ. Đóng preview và chờ Task Board, Live Logs và hai Worker rảnh. Kiểm tra dung lượng cho bản sao toàn bộ volume app và image có Firefox, Node, Go, GCC.
