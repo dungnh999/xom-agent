@@ -54,14 +54,37 @@ func (r Request) Valid() bool {
 }
 
 type Result struct {
-	ID           string `json:"id,omitempty"`
-	State        string `json:"state,omitempty"`
-	Code         string `json:"code,omitempty"`
-	Output       string `json:"output,omitempty"`
-	Auth         string `json:"auth,omitempty"`
-	CheckedAt    int64  `json:"checkedAt,omitempty"`
-	SandboxReady bool   `json:"sandboxReady,omitempty"`
-	Busy         bool   `json:"busy,omitempty"`
+	ID           string         `json:"id,omitempty"`
+	State        string         `json:"state,omitempty"`
+	Code         string         `json:"code,omitempty"`
+	Output       string         `json:"output,omitempty"`
+	Auth         string         `json:"auth,omitempty"`
+	CheckedAt    int64          `json:"checkedAt,omitempty"`
+	SandboxReady bool           `json:"sandboxReady,omitempty"`
+	Busy         bool           `json:"busy,omitempty"`
+	Quota        *QuotaSnapshot `json:"quota,omitempty"`
+}
+
+type QuotaSnapshot struct {
+	ReadAtMillis int64         `json:"readAtMillis"`
+	UsageAllowed *bool         `json:"usageAllowed,omitempty"`
+	Windows      []QuotaWindow `json:"windows,omitempty"`
+}
+
+type QuotaWindow struct {
+	Bucket             string `json:"bucket"`
+	Window             string `json:"window"`
+	UsedPercent        int    `json:"usedPercent"`
+	RemainingPercent   int    `json:"remainingPercent"`
+	WindowDurationMins *int64 `json:"windowDurationMins"`
+	ResetsAt           *int64 `json:"resetsAt"`
+}
+
+const QuotaFreshFor = 2 * time.Minute
+
+func (q *QuotaSnapshot) Fresh(now time.Time) bool {
+	return q != nil && q.ReadAtMillis > 0 && q.ReadAtMillis <= now.UnixMilli() &&
+		now.UnixMilli()-q.ReadAtMillis < QuotaFreshFor.Milliseconds()
 }
 
 type Client struct {

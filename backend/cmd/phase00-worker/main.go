@@ -28,15 +28,19 @@ type worker struct {
 	state   string
 	cgroup  string
 
-	mu          sync.Mutex
-	current     phase00.Result
-	cancel      context.CancelFunc
-	done        chan struct{}
-	sandboxOK   bool
-	quarantined *os.File
-	stopping    bool
-	accountAuth string
-	checkedAt   int64
+	mu           sync.Mutex
+	current      phase00.Result
+	cancel       context.CancelFunc
+	done         chan struct{}
+	sandboxOK    bool
+	quarantined  *os.File
+	stopping     bool
+	accountAuth  string
+	checkedAt    int64
+	quota        *workerrpc.QuotaSnapshot
+	quotaNext    time.Time
+	quotaBackoff time.Duration
+	quotaRunning bool
 }
 
 func main() {
@@ -178,7 +182,7 @@ func (w *worker) start(action string) (phase00.Result, int) {
 	if w.stopping || w.quarantined != nil {
 		return phase00.Result{Code: "worker_unavailable"}, http.StatusServiceUnavailable
 	}
-	if w.current.Active() {
+	if w.current.Active() || w.quotaRunning {
 		return phase00.Result{Code: "busy"}, http.StatusConflict
 	}
 	if action != "check" && action != "sandbox" && !w.sandboxOK {

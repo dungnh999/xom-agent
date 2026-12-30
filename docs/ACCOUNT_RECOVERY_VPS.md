@@ -40,4 +40,17 @@ Chọn lúc Live Logs không có task đang chạy. Giữ nguyên Compose projec
 5. Xác nhận hạn mức hoặc credits theo tài khoản trong giao diện chính thức. Với tài khoản workspace, Owner/admin xác nhận quyền Codex, số dư và mức chi của thành viên trước khi tiếp tục. Trong **AI Accounts**, bấm **Kiểm tra** để xác nhận đăng nhập và sandbox, chọn ô xác nhận rồi bấm **Tiếp tục hàng đợi**. Kiểm tra chỉ có một lượt mới của cùng task và giữ nguyên tài khoản. [Hạn mức Codex](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) · [Workspace credits](https://help.openai.com/en/articles/11481834-chatgpt-rate-card-for-enterprise-and-edu-credit-based-pricing).
 6. Mở lại PRD, kết quả Designer và mockup đã lưu, gồm quyết định duyệt nếu có. Kiểm tra Audit Logs của Worker và Live Logs xác nhận các sự kiện kiểm tra, phân công, pause, resume và chuyển lượt chỉ ghi metadata.
 
-`codex exec --json` của bản Worker đang ghim chưa có luồng xác nhận quota phục hồi đã được nghiệm thu. Thời gian reset hiện chưa có dữ liệu xác minh, do đó hàng đợi đợi Owner. Workspace credits và ngân sách thực thi theo quyền cấu hình trong ChatGPT/Codex. App không mua credits, không tự tăng ngân sách và giữ paid API fallback tắt.
+## Kiểm tra quota App Server trên Worker 01
+
+1. Chạy khối cập nhật ở trên để cài cả app và binary Worker mới. Ở terminal VPS, chạy `/usr/local/libexec/xom-agent/codex --version`. Kết quả dự kiến là `codex-cli 0.180.0`.
+2. Mở **AI Accounts → ChatGPT Account 01 → Kiểm tra** trong trình duyệt Codex khi Worker rảnh. Sau khi xác thực và sandbox sẵn sàng, chờ dữ liệu quota tự xuất hiện. Đối chiếu cửa sổ, mức đã dùng và thời điểm reset theo giờ Việt Nam với tài khoản đó trong Codex. Nếu App Server không cung cấp dữ liệu, chụp trạng thái **Unknown** và ghi PENDING cho bài thử đọc quota thực tế.
+3. Đối chiếu nhật ký metadata trên VPS. Kết quả `action=quota state=passed code=ok` xác nhận phiên đọc đã trả dữ liệu sử dụng hoặc tín hiệu quyền. Kiểm tra UI có cửa sổ thật trước khi đánh dấu phần hiển thị PASS.
+
+```sh
+sudo journalctl -u xom-agent-worker@01.service --since '10 minutes ago' --no-pager |
+  grep -F 'action=quota' | tail -n 12
+```
+
+4. Khi gặp hết quota tự nhiên, ghi task ID, tài khoản và trạng thái chờ. Đợi giới hạn phục hồi trên chính tài khoản đó. Kỳ vọng Live Logs có **Đã tự tiếp tục sau xác nhận quota** và chỉ một lượt mới cho task. Nếu chỉ thấy đồng hồ về 0 hoặc chưa nhận được quyền tiếp tục, hàng đợi vẫn chờ. Ghi PENDING nếu chưa có lượt hết quota và phục hồi thật.
+
+Worker dùng App Server qua stdio với `CODEX_HOME` của chính Worker. Mỗi phiên chỉ khởi tạo kết nối, đọc `account/rateLimits/read` và nhận `account/rateLimits/updated` trong thời gian đọc. Worker cache dữ liệu tối đa hai phút, đọc lại sau 90 giây khi sẵn sàng và tăng giãn cách khi lỗi từ 30 giây tới 10 phút. Resume tự động yêu cầu một phản hồi đọc mới hơn lần khóa quota, có `ordinaryUsageAllowed=true`, sandbox đạt, xác thực ChatGPT và Worker rảnh. Khi tín hiệu vắng mặt, Owner có thể tiếp tục theo bước xác nhận thủ công. Workspace credits và ngân sách thực thi theo quyền cấu hình trong ChatGPT/Codex. [Codex App Server](https://developers.openai.com/codex/app-server/) · [App Server của CLI 0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs/app-server)

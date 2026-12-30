@@ -168,7 +168,9 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 		return err
 	}
 	if state == "paused" && (code == "usage_limited" || code == "chatgpt_login_required") {
-		if _, err := tx.ExecContext(ctx, "UPDATE runtime_account SET blocked=?,last_error=?,hold_version=hold_version+1 WHERE id=?", code, code, task.AccountID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE runtime_account SET blocked=?,last_error=?,hold_version=hold_version+1,
+			quota_held_at_ms=CASE WHEN ?='usage_limited' THEN ? ELSE 0 END WHERE id=?`,
+			code, code, code, time.Now().UnixMilli(), task.AccountID); err != nil {
 			return err
 		}
 		if err := auditAccount(ctx, tx, task.AccountID, "account_paused", code, task.ID); err != nil {

@@ -42,6 +42,7 @@ func (w *worker) handleRuntime(resp http.ResponseWriter, req *http.Request) {
 	defer w.mu.Unlock()
 	switch input.Action {
 	case "account":
+		w.scheduleQuota()
 		reply(http.StatusOK, w.accountInfo())
 	case "check":
 		result, status := w.start("check")
@@ -59,10 +60,15 @@ func (w *worker) accountInfo() workerrpc.Result {
 	if status == "" {
 		status = "unknown"
 	}
-	return workerrpc.Result{Auth: status, CheckedAt: w.checkedAt, SandboxReady: w.sandboxOK, Busy: w.current.Active()}
+	info := workerrpc.Result{Auth: status, CheckedAt: w.checkedAt, SandboxReady: w.sandboxOK, Busy: w.current.Active() || w.quotaRunning}
+	if w.quota.Fresh(time.Now()) && status == "authenticated" && w.sandboxOK {
+		info.Quota = w.quota
+	}
+	return info
 }
 
 func (w *worker) updateAccount(code string) {
+	previous := w.accountAuth
 	switch code {
 	case "ok":
 		w.accountAuth = "authenticated"
@@ -72,6 +78,9 @@ func (w *worker) updateAccount(code string) {
 		w.accountAuth = "unknown"
 	}
 	w.checkedAt = time.Now().Unix()
+	if previous != w.accountAuth {
+		w.quota, w.quotaNext, w.quotaBackoff = nil, time.Time{}, 0
+	}
 }
 
 func (w *worker) taskRequest(input workerrpc.Request) (workerrpc.Result, int) {
@@ -122,7 +131,7 @@ func (w *worker) taskRequest(input workerrpc.Request) (workerrpc.Result, int) {
 	if w.stopping || w.quarantined != nil {
 		return fail(http.StatusServiceUnavailable, "worker_unavailable")
 	}
-	if w.current.Active() {
+	if w.current.Active() || w.quotaRunning {
 		return fail(http.StatusConflict, "busy")
 	}
 	if !w.sandboxOK {

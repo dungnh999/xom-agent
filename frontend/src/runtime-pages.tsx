@@ -12,7 +12,12 @@ type Task = TaskSummary & { prompt: string; output: string };
 type Event = { id: number; taskId: string; accountId: string; subject?: string; state: string; code: string; occurredAt: number };
 type Account = {
   id: string; enabled: boolean; status: string; checkedAt?: number; sandboxReady?: boolean;
-  taskId?: string; taskTitle?: string; lastError?: string; resetAt: number | null; canResume: boolean; holdVersion: number;
+  taskId?: string; taskTitle?: string; lastError?: string; quota?: QuotaSnapshot; canResume: boolean; holdVersion: number;
+};
+type QuotaSnapshot = { readAtMillis: number; usageAllowed?: boolean; windows?: QuotaWindow[] };
+type QuotaWindow = {
+  bucket: string; window: string; usedPercent: number; remainingPercent: number;
+  windowDurationMins: number | null; resetsAt: number | null;
 };
 
 const runtimeURL = '/api/runtime/';
@@ -23,6 +28,7 @@ const stateLabel: Record<string, string> = {
   account_paused: 'Đã tạm dừng tài khoản', account_resumed: 'Owner xác nhận tiếp tục',
   account_check_requested: 'Đã yêu cầu kiểm tra', worker_offline: 'Mất kết nối Worker', worker_reconnected: 'Worker đã kết nối lại',
   account_auth_changed: 'Trạng thái xác thực thay đổi',
+  account_auto_resumed: 'Đã tự tiếp tục sau xác nhận quota',
   agent_account_assigned: 'Đã phân công tài khoản cho Agent', project_account_assigned: 'Đã cập nhật tài khoản dự án',
   task_failover: 'Đã chuyển lượt lỗi hạ tầng',
 };
@@ -44,6 +50,7 @@ const codeLabel: Record<string, string> = {
   state_conflict: 'Trạng thái hiện tại không cho phép thao tác này.',
   queue_full: 'Hàng đợi đã đầy.',
   account_resumed: 'Đã tiếp tục theo xác nhận của Owner.',
+  account_auto_resumed: 'App Server xác nhận tài khoản được phép tiếp tục.',
   worker_offline: 'Mất kết nối Worker. Đang chờ đối soát lượt chạy.',
   inherit_agent: 'Theo tài khoản của Agent.',
   task_failover: 'Lượt cũ đã được xác nhận gián đoạn. Lượt mới sử dụng tài khoản đã phân công.',
@@ -384,6 +391,40 @@ const accountLabels: Record<string, string> = {
   offline: 'Ngoại tuyến', disabled: 'Đã tắt',
 };
 
+const vietnamTime = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium',
+});
+
+function QuotaWindows({ quota }: { quota?: QuotaSnapshot }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  if (!quota || now - quota.readAtMillis >= 120_000 || !quota.windows?.length) {
+    return <p><strong>Quota</strong> · Unknown</p>;
+  }
+  return <div className="stack">
+    <h3>Cửa sổ quota</h3>
+    <small>Đọc lúc {vietnamTime.format(quota.readAtMillis)} (giờ Việt Nam)</small>
+    <ul className="list m-0 list-none p-0">
+      {quota.windows.map(item => {
+        const seconds = item.resetsAt === null ? null : Math.max(0, Math.ceil(item.resetsAt - now / 1000));
+        return <li key={`${item.bucket}:${item.window}`} className="card pad">
+          <div className="row between">
+            <strong className="break-all">{item.bucket} · {item.window === 'primary' ? 'Chính' : 'Phụ'}</strong>
+            <small>{item.windowDurationMins === null ? 'Thời lượng: Unknown' : `${item.windowDurationMins} phút`}</small>
+          </div>
+          <p>Đã dùng {item.usedPercent}% · Còn {item.remainingPercent}%</p>
+          <small>{item.resetsAt === null ? 'Reset: Unknown' : `Reset lúc ${vietnamTime.format(item.resetsAt * 1000)} (giờ Việt Nam)`}</small>
+          {seconds !== null && <p>{seconds === 0 ? 'Đang chờ dữ liệu mới' :
+            `Còn ${Math.floor(seconds / 3600)} giờ ${Math.floor(seconds / 60) % 60} phút ${seconds % 60} giây`}</p>}
+        </li>;
+      })}
+    </ul>
+  </div>;
+}
+
 function AccountCard({ id }: { id: string }) {
   const account = useQuery<Account>(`accounts/${id}`, false, 4000);
   const agents = useQuery<Agent[]>('agents');
@@ -414,11 +455,11 @@ function AccountCard({ id }: { id: string }) {
         <div><span>Runtime</span><b>Codex CLI · Worker {id}</b></div>
         <div><span>Sandbox</span><b>{data.sandboxReady ? 'Đã kiểm tra' : 'Chưa xác nhận'}</b></div>
         <div><span>Lần kiểm tra xác thực</span><b>{data.checkedAt ? new Date(data.checkedAt * 1000).toLocaleString('vi-VN') : 'Chưa có'}</b></div>
-        <div><span>Reset quota</span><b>{data.resetAt ? new Date(data.resetAt * 1000).toLocaleString('vi-VN') : 'Chưa có dữ liệu'}</b></div>
         <div><span>Agent mặc định</span><b>{agents.data ? agents.data.filter(agent => agent.accountId === id).map(agent => agent.name).join(', ') || 'Chưa phân công' : 'Chưa có dữ liệu'}</b></div>
         {data.taskId && <div><span>Task hiện tại</span><a className="underline break-words" href={`#task-detail?id=${encodeURIComponent(data.taskId)}`}>{data.taskTitle}</a></div>}
         {data.lastError && <div><span>Lỗi gần nhất</span><b>{describe(data.lastError)}</b></div>}
       </div>
+      {data.enabled && <QuotaWindows quota={data.quota} />}
       <div className="actions">
         <Button disabled={busy || !data.enabled || data.status === 'running'} onClick={() => void update('check')}>Kiểm tra</Button>
         <Button disabled={busy || !!data.taskId || data.status === 'running'} onClick={() => void update('toggle')}>{data.enabled ? 'Tắt tài khoản' : 'Bật tài khoản'}</Button>

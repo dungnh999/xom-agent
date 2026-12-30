@@ -11,17 +11,17 @@ import (
 )
 
 type accountView struct {
-	ID           string `json:"id"`
-	Enabled      bool   `json:"enabled"`
-	Status       string `json:"status"`
-	CheckedAt    int64  `json:"checkedAt,omitempty"`
-	TaskID       string `json:"taskId,omitempty"`
-	TaskTitle    string `json:"taskTitle,omitempty"`
-	LastError    string `json:"lastError,omitempty"`
-	ResetAt      *int64 `json:"resetAt"`
-	SandboxReady bool   `json:"sandboxReady"`
-	CanResume    bool   `json:"canResume"`
-	HoldVersion  int64  `json:"holdVersion"`
+	ID           string                   `json:"id"`
+	Enabled      bool                     `json:"enabled"`
+	Status       string                   `json:"status"`
+	CheckedAt    int64                    `json:"checkedAt,omitempty"`
+	TaskID       string                   `json:"taskId,omitempty"`
+	TaskTitle    string                   `json:"taskTitle,omitempty"`
+	LastError    string                   `json:"lastError,omitempty"`
+	Quota        *workerrpc.QuotaSnapshot `json:"quota,omitempty"`
+	SandboxReady bool                     `json:"sandboxReady"`
+	CanResume    bool                     `json:"canResume"`
+	HoldVersion  int64                    `json:"holdVersion"`
 }
 
 func validAccount(id string) bool {
@@ -60,6 +60,9 @@ func (s *Service) account(ctx context.Context, id string) (accountView, error) {
 		return view, nil
 	}
 	view.SandboxReady = info.SandboxReady
+	if info.Quota.Fresh(time.Now()) {
+		view.Quota = info.Quota
+	}
 	view.CheckedAt = max(view.CheckedAt, info.CheckedAt)
 	view.CanResume = blocked != "" && info.Auth == "authenticated" && info.SandboxReady && !info.Busy
 	switch {
@@ -167,7 +170,14 @@ func (s *Service) resumeAccount(ctx context.Context, id string, confirmed bool, 
 		return errInvalid
 	}
 	info, err := s.callWorker(ctx, id, workerrpc.Request{Action: "account"})
-	if err != nil || info.Auth != "authenticated" || !info.SandboxReady || info.Busy {
+	if err != nil {
+		return errState
+	}
+	return s.restoreQueue(ctx, id, version, info, false)
+}
+
+func (s *Service) restoreQueue(ctx context.Context, id string, version int64, info workerrpc.Result, automatic bool) error {
+	if info.Auth != "authenticated" || !info.SandboxReady || info.Busy {
 		return errState
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -176,12 +186,22 @@ func (s *Service) resumeAccount(ctx context.Context, id string, confirmed bool, 
 	}
 	defer tx.Rollback()
 	var blocked string
-	err = tx.QueryRowContext(ctx, "SELECT blocked FROM runtime_account WHERE id=? AND enabled=1 AND hold_version=?", id, version).Scan(&blocked)
+	var heldAt int64
+	err = tx.QueryRowContext(ctx, "SELECT blocked,quota_held_at_ms FROM runtime_account WHERE id=? AND enabled=1 AND hold_version=?", id, version).Scan(&blocked, &heldAt)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && blocked == "" {
 		return errState
 	}
 	if err != nil {
 		return err
+	}
+	event := "account_resumed"
+	if automatic {
+		quota := info.Quota
+		if blocked != "usage_limited" || heldAt == 0 || !quota.Fresh(time.Now()) ||
+			quota.ReadAtMillis <= heldAt || quota.UsageAllowed == nil || !*quota.UsageAllowed {
+			return errState
+		}
+		event = "account_auto_resumed"
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id FROM runtime_task WHERE account_id=? AND state='paused' AND code=? AND attempt<4
@@ -209,14 +229,14 @@ func (s *Service) resumeAccount(ctx context.Context, id string, confirmed bool, 
 		`, randomID(), now, task); err != nil {
 			return err
 		}
-		if err := record(ctx, tx, task, "queued", "account_resumed", now); err != nil {
+		if err := record(ctx, tx, task, "queued", event, now); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE runtime_account SET blocked='', offline=0 WHERE id=?", id); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE runtime_account SET blocked='', offline=0, quota_held_at_ms=0 WHERE id=?", id); err != nil {
 		return err
 	}
-	if err := auditAccount(ctx, tx, id, "account_resumed", blocked, ""); err != nil {
+	if err := auditAccount(ctx, tx, id, event, blocked, ""); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -278,12 +298,20 @@ func (s *Service) monitorAccounts(ctx context.Context) {
 	for {
 		for _, id := range []string{"01", "02"} {
 			var enabled bool
-			if err := s.db.QueryRowContext(ctx, "SELECT enabled FROM runtime_account WHERE id=?", id).Scan(&enabled); err != nil || !enabled {
+			var blocked string
+			var holdVersion int64
+			if err := s.db.QueryRowContext(ctx, "SELECT enabled,blocked,hold_version FROM runtime_account WHERE id=?", id).
+				Scan(&enabled, &blocked, &holdVersion); err != nil || !enabled {
 				continue
 			}
 			info, err := s.callWorker(ctx, id, workerrpc.Request{Action: "account"})
 			if err := s.observeAccount(ctx, id, info, err != nil); err != nil && ctx.Err() == nil {
 				slog.Error("could not record worker connectivity")
+			}
+			if err == nil && blocked == "usage_limited" && info.Quota != nil && info.Quota.UsageAllowed != nil && *info.Quota.UsageAllowed {
+				if err := s.restoreQueue(ctx, id, holdVersion, info, true); err != nil && !errors.Is(err, errState) && ctx.Err() == nil {
+					slog.Error("could not restore quota-paused queue")
+				}
 			}
 		}
 		select {
