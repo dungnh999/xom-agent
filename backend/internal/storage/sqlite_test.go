@@ -77,3 +77,51 @@ func TestRuntimeMigrationPreservesOwnerSession(t *testing.T) {
 		t.Fatal("runtime migration lost the existing Owner session")
 	}
 }
+
+func TestProjectTaskMigrationPreservesExistingTask(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "phase03.sqlite")
+	previous, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer previous.Close()
+	for _, version := range versions[:3] {
+		script, err := migrations.ReadFile(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := previous.Exec(string(script)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = previous.Exec(`
+		PRAGMA user_version=3;
+		INSERT INTO runtime_agent VALUES ('leader','Leader','Instruction',1,120);
+		INSERT INTO runtime_task (id,run_id,agent_id,title,prompt,instruction,timeout,state,output,created_at,updated_at)
+		VALUES ('task','run','leader','Old Task','Prompt','Instruction',120,'passed','Result',1,2);
+		INSERT INTO runtime_event (task_id,state,code,occurred_at) VALUES ('task','passed','ok',2);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := previous.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var projectID sql.NullString
+	var output string
+	if err := db.QueryRow(`
+		SELECT t.project_id, t.output FROM runtime_task t JOIN runtime_event e ON e.task_id=t.id
+		WHERE t.id='task' AND e.state='passed'
+	`).Scan(&projectID, &output); err != nil || projectID.Valid || output != "Result" {
+		t.Fatalf("migration lost old task or event: %v, %q, %v", projectID, output, err)
+	}
+	if _, err := db.Exec("UPDATE runtime_task SET project_id='missing' WHERE id='task'"); err == nil {
+		t.Fatal("foreign key accepted a missing project")
+	}
+}

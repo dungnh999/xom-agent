@@ -42,7 +42,7 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 		}
 	})
 	read("tasks", func(w http.ResponseWriter, r *http.Request) {
-		items, err := s.list(r.Context())
+		items, err := s.list(r.Context(), r.URL.Query().Get("projectId"))
 		respond(w, http.StatusOK, items, err)
 	})
 	read("tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -51,12 +51,13 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 	})
 	write("POST", "tasks", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			AgentID string `json:"agentId"`
-			Title   string `json:"title"`
-			Prompt  string `json:"prompt"`
+			AgentID   string `json:"agentId"`
+			Title     string `json:"title"`
+			Prompt    string `json:"prompt"`
+			ProjectID string `json:"projectId"`
 		}
 		if decode(w, r, &input) {
-			task, err := s.enqueue(r.Context(), input.AgentID, input.Title, input.Prompt)
+			task, err := s.enqueue(r.Context(), input.AgentID, input.Title, input.Prompt, input.ProjectID)
 			respond(w, http.StatusCreated, task, err)
 		}
 	})
@@ -104,8 +105,8 @@ func respond(w http.ResponseWriter, status int, data any, err error) {
 		switch {
 		case errors.Is(err, errInvalid):
 			code, status = errInvalid.Error(), http.StatusBadRequest
-		case errors.Is(err, errMissing):
-			code, status = errMissing.Error(), http.StatusNotFound
+		case errors.Is(err, errMissing), errors.Is(err, errProjectMissing):
+			code, status = err.Error(), http.StatusNotFound
 		case errors.Is(err, errState):
 			code, status = errState.Error(), http.StatusConflict
 		case errors.Is(err, errFull):

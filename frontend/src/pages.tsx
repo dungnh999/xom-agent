@@ -5,8 +5,8 @@ import { Button } from './components/ui/button';
 import { readAudit, signIn, type AuditEvent, type Owner, type OwnerSession } from './owner-api';
 import { dashboardStats, titles, type Route } from './routes';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
-import { Accounts, AgentDetail, Agents, LiveLogs, TaskDetail, Tasks } from './runtime-pages';
-import { ProjectCreate, ProjectDetail, Projects } from './project-pages';
+import { Accounts, AgentDetail, Agents, LiveLogs, TaskDetail } from './runtime-pages';
+import { ProjectCreate, ProjectDetail, Projects, ProjectTasksRoute } from './project-pages';
 
 type Health = 'loading' | 'online' | 'offline' | 'error';
 
@@ -324,7 +324,7 @@ export function WorkspacePage({ route, theme, setTheme, health, owner }: ThemePr
     case 'monitoring': return <Monitoring {...health} />;
     case 'project-create': return <ProjectCreate />;
     case 'project-detail': return <ProjectDetail />;
-    case 'tasks': return <Tasks />;
+    case 'tasks': return <ProjectTasksRoute />;
     case 'task-detail': return <TaskDetail />;
     case 'agents': return <Agents />;
     case 'agent-detail': return <AgentDetail />;

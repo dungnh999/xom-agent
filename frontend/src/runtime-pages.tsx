@@ -4,10 +4,10 @@ import { Button } from './components/ui/button';
 import { Dialog, DialogContent, DialogTrigger } from './components/ui/dialog';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { titles } from './routes';
-import { useHashID } from './route-state';
+import { projectLink, projectTasksLink, useHashID } from './route-state';
 
 type Agent = { id: string; name: string; instruction: string; enabled: boolean; timeout: number };
-type TaskSummary = { id: string; agentId: string; title: string; state: string; code: string; attempt: number };
+type TaskSummary = { id: string; projectId?: string; agentId: string; title: string; state: string; code: string; attempt: number };
 type Task = TaskSummary & { prompt: string; output: string };
 type Event = { id: number; taskId: string; state: string; code: string; occurredAt: number };
 type Account = { auth?: string; checkedAt?: number; sandboxReady?: boolean; busy?: boolean };
@@ -28,6 +28,7 @@ const codeLabel: Record<string, string> = {
   worker_interrupted: 'Worker đã bị gián đoạn.',
   invalid_input: 'Kiểm tra lại dữ liệu đã nhập.',
   not_found: 'Không tìm thấy dữ liệu.',
+  project_not_found: 'Không tìm thấy dự án.',
   state_conflict: 'Trạng thái hiện tại không cho phép thao tác này.',
   queue_full: 'Hàng đợi đã đầy.',
 };
@@ -104,7 +105,7 @@ function TaskBadge({ state }: { state: string }) {
   return <span className={`badge ${color}`}><i className="dot" />{stateLabel[state] ?? state}</span>;
 }
 
-function NewTask({ agents, onCreated }: { agents: Agent[]; onCreated: () => void }) {
+function NewTask({ agents, onCreated, projectId }: { agents: Agent[]; onCreated: () => void; projectId?: string }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -118,7 +119,7 @@ function NewTask({ agents, onCreated }: { agents: Agent[]; onCreated: () => void
           setPending(true);
           setError('');
           try {
-            await mutate('tasks', Object.fromEntries(form));
+            await mutate('tasks', { ...Object.fromEntries(form), projectId });
             setOpen(false);
             onCreated();
           } catch (cause) {
@@ -139,9 +140,10 @@ function NewTask({ agents, onCreated }: { agents: Agent[]; onCreated: () => void
   );
 }
 
-export function Tasks() {
+export function Tasks({ project }: { project?: { id: string; name: string } }) {
   const [list, setList] = useState(false);
-  const tasks = useQuery<TaskSummary[]>('tasks', true, 10_000);
+  const path = project ? `tasks?projectId=${encodeURIComponent(project.id)}` : 'tasks';
+  const tasks = useQuery<TaskSummary[]>(path, true, 10_000);
   const agents = useQuery<Agent[]>('agents');
   const columns = [
     { label: 'To do', color: 'dim', states: ['queued', 'paused'] },
@@ -152,8 +154,9 @@ export function Tasks() {
   const detail = (id: string) => `#task-detail?id=${id}`;
   return (
     <>
-      <PageHeader title={titles.tasks} description="Quản lý nhiệm vụ và chuyển giao giữa các agent.">
-        <NewTask agents={agents.data?.filter(agent => agent.enabled) ?? []} onCreated={tasks.reload} />
+      <PageHeader title={titles.tasks} description={project?.name ?? 'Quản lý nhiệm vụ và chuyển giao giữa các agent.'}>
+        {project && <Button asChild><a href={projectLink(project.id)}>Chi tiết dự án</a></Button>}
+        <NewTask agents={agents.data?.filter(agent => agent.enabled) ?? []} onCreated={tasks.reload} projectId={project?.id} />
       </PageHeader>
       <div className="filters">
         <Button aria-pressed={!list} variant={!list ? 'primary' : 'default'} onClick={() => setList(false)}>Kanban</Button>
@@ -216,7 +219,9 @@ function SelectedTask({ id }: { id: string }) {
   return (
     <>
       <PageHeader title={titles['task-detail']} description={task?.title ?? 'Trạng thái và kết quả nhiệm vụ.'}>
-        <RouteButton to="tasks">Task Board</RouteButton>
+        {task?.projectId
+          ? <Button asChild><a href={projectTasksLink(task.projectId)}>Task Board</a></Button>
+          : <RouteButton to="tasks">Task Board</RouteButton>}
       </PageHeader>
       {(!task || query.error) ? <QueryStatus error={query.error} onRetry={query.reload} /> : <div className="grid two">
         <Panel title="Mô tả"><p className="whitespace-pre-wrap break-words">{task.prompt}</p></Panel>

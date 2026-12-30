@@ -23,10 +23,11 @@ var roles = []struct{ id, name string }{
 }
 
 var (
-	errInvalid = errors.New("invalid_input")
-	errMissing = errors.New("not_found")
-	errState   = errors.New("state_conflict")
-	errFull    = errors.New("queue_full")
+	errInvalid        = errors.New("invalid_input")
+	errMissing        = errors.New("not_found")
+	errProjectMissing = errors.New("project_not_found")
+	errState          = errors.New("state_conflict")
+	errFull           = errors.New("queue_full")
 )
 
 type caller interface {
@@ -49,6 +50,7 @@ type Agent struct {
 
 type Summary struct {
 	ID        string `json:"id"`
+	ProjectID string `json:"projectId,omitempty"`
 	AgentID   string `json:"agentId"`
 	Title     string `json:"title"`
 	State     string `json:"state"`
@@ -139,10 +141,32 @@ func randomID() string {
 	return hex.EncodeToString(id)
 }
 
-const summaryColumns = "id, agent_id, title, state, code, attempt, created_at, updated_at"
+const summaryColumns = "id, agent_id, title, state, code, attempt, created_at, updated_at, COALESCE(project_id, '')"
 
-func (s *Service) list(ctx context.Context) ([]Summary, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+summaryColumns+" FROM runtime_task ORDER BY rowid DESC LIMIT 100")
+type rowReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func requireProject(ctx context.Context, db rowReader, id string) error {
+	var exists int
+	err := db.QueryRowContext(ctx, "SELECT 1 FROM project WHERE id=?", id).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errProjectMissing
+	}
+	return err
+}
+
+func (s *Service) list(ctx context.Context, projectID string) ([]Summary, error) {
+	query := "SELECT " + summaryColumns + " FROM runtime_task"
+	var args []any
+	if projectID != "" {
+		if err := requireProject(ctx, s.db, projectID); err != nil {
+			return nil, err
+		}
+		query += " WHERE project_id=?"
+		args = append(args, projectID)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY rowid DESC LIMIT 100", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +183,7 @@ func (s *Service) list(ctx context.Context) ([]Summary, error) {
 }
 
 func summaryFields(t *Summary) []any {
-	return []any{&t.ID, &t.AgentID, &t.Title, &t.State, &t.Code, &t.Attempt, &t.CreatedAt, &t.UpdatedAt}
+	return []any{&t.ID, &t.AgentID, &t.Title, &t.State, &t.Code, &t.Attempt, &t.CreatedAt, &t.UpdatedAt, &t.ProjectID}
 }
 
 const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, timeout FROM runtime_task "
@@ -178,7 +202,7 @@ func (s *Service) task(ctx context.Context, id string) (Task, error) {
 	return scanTask(s.db.QueryRowContext(ctx, taskQuery+"WHERE id = ?", id))
 }
 
-func (s *Service) enqueue(ctx context.Context, agentID, title, prompt string) (Task, error) {
+func (s *Service) enqueue(ctx context.Context, agentID, title, prompt, projectID string) (Task, error) {
 	title, prompt = strings.TrimSpace(title), strings.TrimSpace(prompt)
 	if !workerrpc.ValidText(title, 240) || strings.IndexFunc(title, unicode.IsControl) != -1 || !workerrpc.ValidText(prompt, 8192) {
 		return Task{}, errInvalid
@@ -188,6 +212,11 @@ func (s *Service) enqueue(ctx context.Context, agentID, title, prompt string) (T
 		return Task{}, err
 	}
 	defer tx.Rollback()
+	if projectID != "" {
+		if err := requireProject(ctx, tx, projectID); err != nil {
+			return Task{}, err
+		}
+	}
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM runtime_task WHERE state IN ('queued','paused')`).Scan(&count); err != nil {
 		return Task{}, err
@@ -197,9 +226,9 @@ func (s *Service) enqueue(ctx context.Context, agentID, title, prompt string) (T
 	}
 	id, now := randomID(), time.Now().Unix()
 	result, err := tx.ExecContext(ctx, `
-		INSERT INTO runtime_task (id, run_id, agent_id, title, prompt, instruction, timeout, state, created_at, updated_at)
-		SELECT ?, ?, id, ?, ?, instruction, timeout, 'queued', ?, ? FROM runtime_agent WHERE id=? AND enabled=1
-	`, id, id, title, prompt, now, now, agentID)
+		INSERT INTO runtime_task (id, run_id, agent_id, title, prompt, instruction, timeout, state, created_at, updated_at, project_id)
+		SELECT ?, ?, id, ?, ?, instruction, timeout, 'queued', ?, ?, NULLIF(?, '') FROM runtime_agent WHERE id=? AND enabled=1
+	`, id, id, title, prompt, now, now, projectID, agentID)
 	if err != nil {
 		return Task{}, err
 	}

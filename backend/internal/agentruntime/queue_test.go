@@ -58,7 +58,7 @@ func openRuntime(t *testing.T, path string, worker caller) (*Service, func()) {
 
 func enqueueTest(t *testing.T, s *Service, name string) Task {
 	t.Helper()
-	item, err := s.enqueue(context.Background(), "leader", name, "A sample planning task.")
+	item, err := s.enqueue(context.Background(), "leader", name, "A sample planning task.", "")
 	if err != nil {
 		t.Fatal(err)
 	}

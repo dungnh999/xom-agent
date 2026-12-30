@@ -58,9 +58,12 @@ Foundation giữ cùng app shell và SQLite WAL. Phạm vi checkpoint gồm SQLi
 - Đo CPU/RAM trong task đại diện PASS. Journal xác nhận Worker 01 chạy `97e64d4a` từ 13:51:13 đến 13:51:45 (+0700), kết quả `passed/ok`, `duration_ms=31755`. Trong đợt đo 13:51:14–13:51:47, RAM lấy mẫu cao nhất 96911360 byte (~92,4 MiB) lúc 13:51:17 và còn 43474944 byte (~41,5 MiB) ở mẫu sau khi task kết thúc. `CPUUsageNSec` tăng 483650000 ns (~0,484 giây CPU) trong khoảng lấy mẫu. `MemoryPeak` của unit giữ ở 116379648 byte.
 - Bản trích Live Logs mới hiển thị Đã kết nối và đủ trạng thái cho `97e64d4a`: Chờ chạy → Đang chuyển → Đang chạy lúc 13:51:13, rồi Hoàn tất · `ok` lúc 13:51:45, khớp journal. Còn PENDING xác nhận tab cập nhật mà không tải lại, nhất là trong lần app restart khi `f6408928` đang chạy. [Runbook Phase 02](docs/PHASE_02_VPS.md).
 
-## Phase 03 — Projects đã kiểm thử local
+## Phase 03 — Projects và Task Board theo dự án
 
 - SQLite migration v3 và API Projects có xác thực Owner đã nối Create Project, Projects List và Project Detail. Lưu ba loại dự án, URL tham khảo tùy chọn, yêu cầu và chế độ vận hành. Dự án mới bắt đầu ở Đang lập kế hoạch. Danh sách phân trang theo cursor.
 - Local PASS: `CGO_ENABLED=1 go test -tags libsqlite3 ./...`, `npm ci`, `npm run build`, kiểm tra cả hai cấu hình Compose và build image app. API tests kiểm tra quyền Owner, CSRF, URL không hợp lệ, tạo/xem dự án sau khi mở lại SQLite và phân trang khi timestamp trùng. Smoke qua HTTP loopback trên image vừa build tạo, liệt kê và xem chi tiết thành công cả ba loại dự án.
-- PENDING kiểm tra giao diện 1440×960, 834×1112 và 390×844 vì công cụ truy cập trình duyệt tích hợp Codex vẫn không khả dụng trong phiên chat. Bản Phase 03 chạy thử local và chưa triển khai VPS.
-- Nối task theo dự án là hạng mục kế tiếp, sau đó đến dependencies và các cổng duyệt. SSE tự nối lại của Phase 02 vẫn được theo dõi riêng.
+- VPS PASS cho thao tác tạo và mở chi tiết dự án theo ảnh Owner cung cấp. Dự án **Landing page aff vps hosting** hiển thị đúng yêu cầu đã nhập, loại **Build from Idea**, chế độ **Semi-auto** và trạng thái **Đang lập kế hoạch**.
+- Migration SQLite v4 gắn task mới với dự án qua khóa ngoại tùy chọn. Tab **Tasks** mở bảng Kanban hoặc danh sách của dự án và gắn task tạo tại đó với đúng dự án. Task Board toàn hệ thống tiếp tục hiển thị cả task cũ và task theo dự án.
+- Local PASS cho Task Board theo dự án. `CGO_ENABLED=1 go test -tags libsqlite3 ./...` trong Docker Desktop kiểm tra nâng SQLite v3 lên v4, giữ kết quả và sự kiện cũ, lọc hai dự án, từ chối dự án không tồn tại và đọc lại liên kết sau khi mở lại database. `npm ci` và `npm run build` PASS trên Windows. Cả hai cấu hình Compose, `docker compose build app` và health check image mới trong Compose project kiểm thử riêng đều PASS.
+- PENDING nghiệm thu Task Board theo dự án trên VPS và đối chiếu giao diện ở 1440×960, 834×1112 và 390×844 trong trình duyệt tích hợp Codex.
+- Tiếp theo là dependencies và các cổng duyệt. SSE tự nối lại của Phase 02 vẫn được theo dõi riêng.

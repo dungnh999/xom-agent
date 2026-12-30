@@ -2,7 +2,8 @@ import { FolderOpen, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from './components/ui/button';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
-import { useHashID } from './route-state';
+import { projectLink, projectTasksLink, useHashID } from './route-state';
+import { Tasks } from './runtime-pages';
 import { titles } from './routes';
 
 const kinds = {
@@ -16,7 +17,6 @@ type Summary = {
 };
 type Project = Summary & { mode: keyof typeof modes; referenceUrl: string; requirements: string };
 type Page = { items: Summary[]; next?: string };
-const projectLink = (id: string) => `#project-detail?id=${encodeURIComponent(id)}`;
 const created = (value: number) => new Date(value * 1000).toLocaleString('vi-VN');
 
 const messages: Record<string, string> = {
@@ -172,7 +172,9 @@ function SelectedProject({ id }: { id: string }) {
       </PageHeader>
       {p && <nav className="filters" aria-label="Điều hướng dự án">
         <Button variant="primary" asChild><a href={projectLink(p.id)} aria-current="page">Tổng quan</a></Button>
-        {['Pipeline', 'Tasks', 'Chat', 'Files', 'Logs', 'Preview'].map(label => (
+        <Button disabled title="Chưa kết nối với dự án">Pipeline</Button>
+        <Button asChild><a href={projectTasksLink(p.id)}>Tasks</a></Button>
+        {['Chat', 'Files', 'Logs', 'Preview'].map(label => (
           <Button key={label} disabled title="Chưa kết nối với dự án">{label}</Button>
         ))}
       </nav>}
@@ -195,4 +197,19 @@ function SelectedProject({ id }: { id: string }) {
       </div>}
     </>
   );
+}
+
+export function ProjectTasksRoute() {
+  const id = useHashID('projectId');
+  return id ? <ProjectTasks key={id} id={id} /> : <Tasks />;
+}
+
+function ProjectTasks({ id }: { id: string }) {
+  const query = useProjects<Project>(`/${encodeURIComponent(id)}`);
+  return query.data ? <Tasks project={query.data} /> : <>
+    <PageHeader title={titles.tasks} description="Nhiệm vụ của dự án.">
+      <RouteButton to="projects">Danh sách dự án</RouteButton>
+    </PageHeader>
+    <LoadStatus error={query.error} reload={query.reload} />
+  </>;
 }
