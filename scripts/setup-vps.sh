@@ -18,8 +18,10 @@ if [[ $(stat -fc %T /sys/fs/cgroup) != cgroup2fs ||
   printf 'Expected cgroup v2 and the Ubuntu AppArmor unprivileged-userns restriction.\n' >&2
   exit 1
 fi
-if ! grep -Eq '^bwrap-userns-restrict[[:space:]]+\(' /sys/kernel/security/apparmor/profiles; then
-  printf 'Expected the existing bwrap-userns-restrict profile to be loaded.\n' >&2
+apparmor_profiles=/sys/kernel/security/apparmor/profiles
+if ! grep -Fxq 'bwrap (enforce)' "$apparmor_profiles" ||
+   ! grep -Fxq 'unpriv_bwrap (enforce)' "$apparmor_profiles"; then
+  printf 'Expected both bwrap and unpriv_bwrap AppArmor profiles in enforce mode.\n' >&2
   exit 1
 fi
 for binary in /usr/bin/bwrap /usr/bin/python3 /usr/bin/git /usr/bin/curl; do

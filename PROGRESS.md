@@ -24,6 +24,7 @@ Môi trường hiện tại là VPS Ubuntu 24.04 LTS, amd64 KVM, 2 vCPU, RAM 4 G
 - Image app chạy local với `GET /api/health` trả `{"sqlite":"available"}`; đường dẫn RPC worker qua HTTP app trả 404.
 - `go test ./cmd/phase00-worker ./internal/phase00` trên Linux amd64. Các test kiểm tra RPC input, parse JSONL, giới hạn output và khóa tài nguyên.
 - `bash -n scripts/setup-vps.sh` và cú pháp các khối shell trong runbook. Đã xác minh checksum và tên binary trong tarball chính thức của Codex 0.180.0.
+- Sửa preflight để yêu cầu cả `bwrap (enforce)` và `unpriv_bwrap (enforce)`. `bash scripts/tests/setup-vps-apparmor.sh` PASS cả bảy ca fixture. Chờ chạy lại setup trên VPS.
 - `systemd-analyze verify` trên Ubuntu 24.04 local chấp nhận unit socket và service. Chưa chạy các unit đó trên Ubuntu VPS đích.
 - Đã tạo thử gói source VPS và xác nhận có worker, units, Compose overlay và setup. Bài thử local giữ nguyên AppArmor/Seccomp và không dùng quyền privileged.
 

@@ -11,7 +11,7 @@ Owner đã xác nhận Docker hello-world, build image CLI 0.180.0 và Bubblewra
 - Hai tài khoản Linux `xom-codex01` và `xom-codex02` có state 0700 riêng tại `/var/lib/xom-agent-01` và `/var/lib/xom-agent-02`. Mỗi state chứa `codex/` và `workspace/` riêng. Root chỉ cài binary, users, group và units. Codex và worker chạy non-root, no-new-privileges, capability set rỗng.
 - RPC chấp nhận các thao tác cố định `sandbox`, `check`, `smoke`, `resume`, `probe-timeout`, `probe-cancel`, `status` và `cancel`. Worker tự chọn CLI argv và cwd, xử lý JSONL tại chỗ và chỉ trả kết quả đã phân loại. Resume dùng thread ID từ smoke thành công gần nhất của chính account. Journal chỉ lưu mã job, account, thao tác, kết quả và thời gian.
 - Hai worker dùng chung một khóa, giữ đến khi cgroup chứa job đã rỗng. Mỗi unit có giới hạn 2 GiB RAM và 128 tiến trình. Worker dùng cgroup v2 được systemd delegate để thu hồi tiến trình con khi hủy hay quá hạn. Nếu thu hồi không xác nhận được, worker giữ khóa và trả `containment_failed` cho operator xử lý. [systemd 255](https://www.freedesktop.org/software/systemd/man/255/systemd.resource-control.html#Delegate=), [Linux cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html).
-- Codex dùng `/usr/bin/bwrap` qua PATH cố định. Setup yêu cầu profile AppArmor đã nạp và giữ nguyên kernel, AppArmor và Seccomp. [Tài liệu sandbox Codex](https://developers.openai.com/codex/concepts/sandboxing#prerequisites).
+- Codex dùng `/usr/bin/bwrap` qua PATH cố định. Setup kiểm tra cả `bwrap (enforce)` và `unpriv_bwrap (enforce)` trong danh sách profile AppArmor của kernel. [Tài liệu sandbox Codex](https://developers.openai.com/codex/concepts/sandboxing#prerequisites).
 
 ## 1. Đồng bộ source và cài đặt
 
