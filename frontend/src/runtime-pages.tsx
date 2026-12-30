@@ -4,6 +4,7 @@ import { Button } from './components/ui/button';
 import { Dialog, DialogContent, DialogTrigger } from './components/ui/dialog';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { titles } from './routes';
+import { useHashID } from './route-state';
 
 type Agent = { id: string; name: string; instruction: string; enabled: boolean; timeout: number };
 type TaskSummary = { id: string; agentId: string; title: string; state: string; code: string; attempt: number };
@@ -89,20 +90,6 @@ function useQuery<T>(path: string, live = false, poll = 0) {
     };
   }, [path, refresh, live, poll]);
   return { data, error, reload: () => setRefresh(value => value + 1) };
-}
-
-function hashID() {
-  return new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('id') ?? '';
-}
-
-function useHashID() {
-  const [id, setID] = useState(hashID);
-  useEffect(() => {
-    const change = () => setID(hashID());
-    window.addEventListener('hashchange', change);
-    return () => window.removeEventListener('hashchange', change);
-  }, []);
-  return id;
 }
 
 function QueryStatus({ error, onRetry }: { error: string; onRetry: () => void }) {

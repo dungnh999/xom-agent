@@ -16,6 +16,7 @@ import (
 	"xom-agent/internal/agentruntime"
 	"xom-agent/internal/auth"
 	"xom-agent/internal/phase00"
+	"xom-agent/internal/projects"
 	"xom-agent/internal/storage"
 	"xom-agent/internal/workerrpc"
 )
@@ -91,6 +92,7 @@ func run() error {
 	mux.HandleFunc("/api/", http.NotFound)
 	owner := auth.New(db)
 	owner.Register(mux)
+	projects.Register(mux, db, owner)
 	runtime.Register(mux, owner)
 	mux.Handle("/", http.FileServer(http.Dir("/app/web")))
 

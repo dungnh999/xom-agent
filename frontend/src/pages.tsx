@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Activity, Box, FolderOpen, Plus, RefreshCw } from 'lucide-react';
+import { Activity, FolderOpen, Plus, RefreshCw } from 'lucide-react';
 import { Brand, NasResources, ThemeSelect, type Theme } from './components/app-shell';
 import { Button } from './components/ui/button';
 import { readAudit, signIn, type AuditEvent, type Owner, type OwnerSession } from './owner-api';
 import { dashboardStats, titles, type Route } from './routes';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { Accounts, AgentDetail, Agents, LiveLogs, TaskDetail, Tasks } from './runtime-pages';
+import { ProjectCreate, ProjectDetail, Projects } from './project-pages';
 
 type Health = 'loading' | 'online' | 'offline' | 'error';
 
@@ -158,40 +159,6 @@ function Settings({ theme, setTheme, owner }: ThemeProps & { owner: Owner }) {
   );
 }
 
-function ProjectCreate() {
-  return (
-    <>
-      <PageHeader title="Tạo dự án mới" description="Khởi tạo sản phẩm và giao yêu cầu cho đội Agent.">
-        <RouteButton to="projects">Danh sách dự án</RouteButton>
-      </PageHeader>
-      <div className="grid two">
-        <Panel title="Loại dự án">
-          <fieldset disabled className="form m-0 border-0 p-0">
-            <div className="choice-grid">
-              {[
-                ['Clone & Improve', 'Cải tiến theo yêu cầu'],
-                ['Build from Idea', 'Phát triển từ ý tưởng mới'],
-                ['Existing Project', 'Nâng cấp source có sẵn'],
-              ].map(([title, detail]) => (
-                <label className="choice" key={title}>
-                  <input type="radio" name="kind" /><b>{title}</b><small>{detail}</small>
-                </label>
-              ))}
-            </div>
-            <label className="field"><span>Tên dự án *</span><input /></label>
-            <label className="field"><span>URL tham khảo / Repository</span><input type="url" /></label>
-            <label className="field"><span>Yêu cầu sản phẩm *</span><textarea rows={4} /></label>
-            <label className="field"><span>Chế độ vận hành</span><select><option>Semi-auto</option><option>Manual</option><option>Auto build</option></select></label>
-            <Button variant="primary">Tạo dự án</Button>
-          </fieldset>
-          <p className="muted mt-3">Tính năng tạo dự án sẽ mở khi API workspace khả dụng.</p>
-        </Panel>
-        <Panel title="Đội Agent"><Empty>Chưa có dữ liệu agent</Empty></Panel>
-      </div>
-    </>
-  );
-}
-
 function Preview() {
   const [device, setDevice] = useState('desktop');
   return (
@@ -213,7 +180,6 @@ function Preview() {
 }
 
 const pendingLayouts = {
-  'project-detail': ['Thông tin dự án', 'Tiến độ dự án', 'Pipeline (Workflow)'],
   pipeline: ['Workflow', 'Điểm phê duyệt', 'Chính sách QA'],
   chat: ['Conversation', 'Thành viên dự án'],
   git: ['Commit history', 'Changes'],
@@ -228,7 +194,7 @@ function PendingLayout({ route }: { route: keyof typeof pendingLayouts }) {
   return (
     <>
       <PageHeader title={titles[route]} description="Chưa kết nối API cho màn hình này." />
-      {(['project-detail', 'pipeline'] as const).some(value => value === route) && (
+      {route === 'pipeline' && (
         <nav className="filters" aria-label="Điều hướng dự án">
           {([['project-detail', 'Tổng quan'], ['pipeline', 'Pipeline'], ['tasks', 'Tasks'], ['chat', 'Chat'],
             ['files', 'Files'], ['logs', 'Logs'], ['preview', 'Preview']] as const).map(([to, label]) => (
@@ -357,19 +323,13 @@ export function WorkspacePage({ route, theme, setTheme, health, owner }: ThemePr
     case 'accounts': return <Accounts />;
     case 'monitoring': return <Monitoring {...health} />;
     case 'project-create': return <ProjectCreate />;
+    case 'project-detail': return <ProjectDetail />;
     case 'tasks': return <Tasks />;
     case 'task-detail': return <TaskDetail />;
     case 'agents': return <Agents />;
     case 'agent-detail': return <AgentDetail />;
     case 'preview': return <Preview />;
-    case 'projects': return (
-      <>
-        <PageHeader title="Projects" description="Quản lý tất cả sản phẩm đang phát triển.">
-          <RouteButton to="project-create" primary><Plus className="icon" />Dự án mới</RouteButton>
-        </PageHeader>
-        <Panel title="Dự án"><Empty><Box className="icon lg" /> Chưa có dữ liệu dự án</Empty></Panel>
-      </>
-    );
+    case 'projects': return <Projects />;
     case 'files':
     case 'source': return (
       <>

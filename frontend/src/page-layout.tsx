@@ -5,7 +5,7 @@ import { Button } from './components/ui/button';
 export function PageHeader({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
   return (
     <div className="page-head">
-      <div><h1>{title}</h1><p>{description}</p></div>
+      <div className="min-w-0 break-words"><h1>{title}</h1><p>{description}</p></div>
       {children && <div className="actions">{children}</div>}
     </div>
   );

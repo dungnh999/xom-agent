@@ -14,6 +14,7 @@ Chọn thời điểm không có job đang chạy. Cập nhật app trên cùng 
 ```sh
 cd /opt/xom-agent
 git pull --ff-only
+sudo systemctl stop xom-agent-worker@01.socket
 sudo systemctl stop xom-agent-worker@01.service
 sudo bash scripts/setup-vps.sh
 
@@ -26,7 +27,7 @@ dc up --build -d app &&
 curl --fail --retry 5 --retry-connrefused http://127.0.0.1:8080/api/health
 ```
 
-Đổi `xom-agent-phase00` thành đúng tên project hiện hữu nếu khác. Migration v2 tự chạy khi app mở SQLite. Chạy lại sandbox Worker 01 sau khi cập nhật binary hoặc khi service khởi động lại. Dùng ID trả về để đợi kết quả.
+Đổi `xom-agent-phase00` thành đúng tên project hiện hữu nếu khác. Dừng socket trước service để cuộc gọi trong lúc cập nhật không khởi động lại binary cũ. Setup bật socket trở lại. Migration v2 tự chạy khi app mở SQLite. Chạy lại sandbox Worker 01 sau khi cập nhật binary hoặc khi service khởi động lại. Dùng ID trả về để đợi kết quả.
 
 ```sh
 phase() { dc exec -T app /usr/local/bin/xom-agent phase00 "$@"; }
