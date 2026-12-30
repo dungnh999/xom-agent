@@ -6,7 +6,7 @@ import { readAudit, signIn, type AuditEvent, type Owner, type OwnerSession } fro
 import { dashboardStats, titles, type Route } from './routes';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { Accounts, AgentDetail, Agents, LiveLogs, TaskDetail } from './runtime-pages';
-import { ProjectCreate, ProjectDetail, Projects, ProjectTasksRoute } from './project-pages';
+import { ProjectCreate, ProjectDetail, ProjectPipeline, Projects, ProjectTasksRoute } from './project-pages';
 
 type Health = 'loading' | 'online' | 'offline' | 'error';
 
@@ -180,7 +180,6 @@ function Preview() {
 }
 
 const pendingLayouts = {
-  pipeline: ['Workflow', 'Điểm phê duyệt', 'Chính sách QA'],
   chat: ['Conversation', 'Thành viên dự án'],
   git: ['Commit history', 'Changes'],
   approvals: ['Yêu cầu phê duyệt'],
@@ -194,14 +193,6 @@ function PendingLayout({ route }: { route: keyof typeof pendingLayouts }) {
   return (
     <>
       <PageHeader title={titles[route]} description="Chưa kết nối API cho màn hình này." />
-      {route === 'pipeline' && (
-        <nav className="filters" aria-label="Điều hướng dự án">
-          {([['project-detail', 'Tổng quan'], ['pipeline', 'Pipeline'], ['tasks', 'Tasks'], ['chat', 'Chat'],
-            ['files', 'Files'], ['logs', 'Logs'], ['preview', 'Preview']] as const).map(([to, label]) => (
-            <RouteButton key={to} to={to} primary={to === route}>{label}</RouteButton>
-          ))}
-        </nav>
-      )}
       <div className={sections.length > 1 ? 'grid two' : 'stack'}>
         {sections.map(title => <Panel title={title} key={title}><Empty /></Panel>)}
       </div>
@@ -324,6 +315,7 @@ export function WorkspacePage({ route, theme, setTheme, health, owner }: ThemePr
     case 'monitoring': return <Monitoring {...health} />;
     case 'project-create': return <ProjectCreate />;
     case 'project-detail': return <ProjectDetail />;
+    case 'pipeline': return <ProjectPipeline />;
     case 'tasks': return <ProjectTasksRoute />;
     case 'task-detail': return <TaskDetail />;
     case 'agents': return <Agents />;

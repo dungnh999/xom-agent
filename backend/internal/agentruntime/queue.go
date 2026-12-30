@@ -95,13 +95,28 @@ func (s *Service) claim(ctx context.Context) (Task, error) {
 		WHERE state='queued'
 		AND NOT EXISTS (SELECT 1 FROM runtime_task WHERE state IN ('dispatching','running','cancelling','paused'))
 		AND EXISTS (SELECT 1 FROM runtime_agent a WHERE a.id=runtime_task.agent_id AND a.enabled=1)
+		AND (workflow_step IS NULL OR workflow_step=1 OR EXISTS (
+			SELECT 1 FROM runtime_task previous
+			WHERE previous.project_id=runtime_task.project_id AND previous.workflow_step=runtime_task.workflow_step-1
+			  AND previous.state='passed'
+			  AND (runtime_task.workflow_step<>? OR EXISTS (
+				SELECT 1 FROM workflow_plan_review review
+				WHERE review.task_id=previous.id AND review.run_id=previous.run_id AND review.decision='approved'
+			  ))
+		))
 		ORDER BY rowid LIMIT 1
-	`))
+	`, designStep))
 	if err != nil {
 		return Task{}, err
 	}
+	if task.workflowStep > 0 {
+		task.Prompt, err = workflowPrompt(ctx, tx, task)
+		if err != nil {
+			return Task{}, err
+		}
+	}
 	now := time.Now().Unix()
-	if _, err := tx.ExecContext(ctx, "UPDATE runtime_task SET state='dispatching', updated_at=? WHERE id=?", now, task.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE runtime_task SET state='dispatching', prompt=?, updated_at=? WHERE id=?", task.Prompt, now, task.ID); err != nil {
 		return Task{}, err
 	}
 	if err := record(ctx, tx, task.ID, "dispatching", "", now); err != nil {
@@ -131,6 +146,11 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 	if err := record(ctx, tx, task.ID, state, code, now); err != nil {
 		return err
 	}
+	if state == "passed" && task.workflowStep == designStep {
+		if _, err := tx.ExecContext(ctx, "UPDATE project SET status='design_ready' WHERE id=?", task.ProjectID); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -158,12 +178,8 @@ func (s *Service) changeTask(ctx context.Context, id string, retry bool) error {
 			return errState
 		}
 		if task.State != "paused" {
-			var count int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM runtime_task WHERE state IN ('queued','paused')").Scan(&count); err != nil {
+			if err := requireQueueSpace(ctx, tx, 1); err != nil {
 				return err
-			}
-			if count >= 100 {
-				return errFull
 			}
 		}
 		state, code = "queued", ""

@@ -24,30 +24,44 @@ const messages: Record<string, string> = {
   project_not_found: 'Không tìm thấy dự án.',
   invalid_cursor: 'Trang này đã thay đổi. Hãy quay lại danh sách đầu.',
   owner_required: 'Phiên Owner đã hết hạn. Vui lòng đăng nhập lại.',
+  state_conflict: 'Trạng thái đã thay đổi hoặc Agent cần được bật. Hãy tải lại và kiểm tra.',
+  queue_full: 'Hàng đợi đã đầy. Hãy thử lại khi có chỗ trống.',
+  invalid_input: 'Kiểm tra lại dữ liệu đã nhập.',
 };
 
-async function loadProjectData<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function requestProject(path: string, options: RequestInit = {}) {
   const response = await fetch('/api/projects' + path, { cache: 'no-store', ...options });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     throw new Error(messages[error?.code] ?? 'Không thể tải hoặc lưu dữ liệu dự án.');
   }
-  return response.json();
+  return response;
 }
 
-function useProjects<T>(path: string) {
+async function loadProjectData<T>(path: string, options?: RequestInit): Promise<T> {
+  return (await requestProject(path, options)).json();
+}
+
+function useProjects<T>(path: string, poll = 0) {
   const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
-    loadProjectData<T>(path, { signal }).then(data => {
-      if (!controller.signal.aborted) setResult({ path, data });
-    }).catch(cause => {
-      if (!controller.signal.aborted) setResult({ path, error: cause.message });
-    });
-    return () => controller.abort();
-  }, [path, retry]);
+    let timer: number | undefined;
+    async function load() {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+      try {
+        const data = await loadProjectData<T>(path, { signal });
+        if (!controller.signal.aborted) setResult({ path, data });
+      } catch (cause) {
+        if (!controller.signal.aborted) setResult({ path, error: (cause as Error).message });
+      } finally {
+        if (poll && !controller.signal.aborted) timer = window.setTimeout(load, poll);
+      }
+    }
+    void load();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [path, retry, poll]);
   return {
     data: result?.path === path ? result.data : undefined,
     error: result?.path === path ? result.error : undefined,
@@ -61,7 +75,10 @@ function LoadStatus({ error, reload }: { error?: string; reload: () => void }) {
 }
 
 function Status({ value }: { value: string }) {
-  return <span className="badge amber"><i className="dot" />{value === 'planning' ? 'Đang lập kế hoạch' : value}</span>;
+  const labels: Record<string, string> = {
+    planning: 'Đang lập kế hoạch', designing: 'Đang thiết kế', design_ready: 'Đã có đề xuất thiết kế',
+  };
+  return <span className="badge amber"><i className="dot" />{labels[value] ?? value}</span>;
 }
 
 export function ProjectCreate() {
@@ -170,14 +187,7 @@ function SelectedProject({ id }: { id: string }) {
       <PageHeader title={titles['project-detail']} description={p?.name ?? 'Thông tin dự án'}>
         <RouteButton to="projects">Danh sách dự án</RouteButton>
       </PageHeader>
-      {p && <nav className="filters" aria-label="Điều hướng dự án">
-        <Button variant="primary" asChild><a href={projectLink(p.id)} aria-current="page">Tổng quan</a></Button>
-        <Button disabled title="Chưa kết nối với dự án">Pipeline</Button>
-        <Button asChild><a href={projectTasksLink(p.id)}>Tasks</a></Button>
-        {['Chat', 'Files', 'Logs', 'Preview'].map(label => (
-          <Button key={label} disabled title="Chưa kết nối với dự án">{label}</Button>
-        ))}
-      </nav>}
+      {p && <ProjectNav id={p.id} current="overview" />}
       {!p ? <LoadStatus error={query.error} reload={query.reload} /> : <div className="grid two">
         <div className="stack">
           <Panel title="Thông tin dự án">
@@ -192,11 +202,139 @@ function SelectedProject({ id }: { id: string }) {
         </div>
         <div className="stack">
           <Panel title="Tiến độ dự án"><Status value={p.status} /></Panel>
-          <Panel title="Pipeline (Workflow)"><Empty>Chưa có workflow cho dự án.</Empty></Panel>
+          <Panel title="Pipeline (Workflow)">
+            <Button asChild><a href={pipelineLink(p.id)}>Mở Pipeline</a></Button>
+          </Panel>
         </div>
       </div>}
     </>
   );
+}
+
+const pipelineLink = (id: string) => `#pipeline?id=${encodeURIComponent(id)}`;
+
+function ProjectNav({ id, current }: { id: string; current: 'overview' | 'pipeline' }) {
+  return <nav className="filters" aria-label="Điều hướng dự án">
+    <Button variant={current === 'overview' ? 'primary' : 'default'} asChild>
+      <a href={projectLink(id)} aria-current={current === 'overview' ? 'page' : undefined}>Tổng quan</a>
+    </Button>
+    <Button variant={current === 'pipeline' ? 'primary' : 'default'} asChild>
+      <a href={pipelineLink(id)} aria-current={current === 'pipeline' ? 'page' : undefined}>Pipeline</a>
+    </Button>
+    <Button asChild><a href={projectTasksLink(id)}>Tasks</a></Button>
+    {['Chat', 'Files', 'Logs', 'Preview'].map(label => (
+      <Button key={label} disabled title="Chưa kết nối với dự án">{label}</Button>
+    ))}
+  </nav>;
+}
+
+type Workflow = {
+  stages: { step: number; id: string; agentId: string; title: string; state: string }[];
+  plan: { state: 'waiting' | 'pending' | 'approved'; version?: string; output?: string };
+};
+
+const workflowLabels: Record<string, string> = {
+  queued: 'Chờ chạy', dispatching: 'Đang chuyển', running: 'Đang chạy', passed: 'Hoàn tất',
+  failed: 'Thất bại', timed_out: 'Quá thời hạn', paused: 'Tạm dừng', cancelling: 'Đang hủy', cancelled: 'Đã hủy',
+};
+const workflowAgents: Record<string, string> = { leader: 'Leader', research: 'Research', designer: 'Designer' };
+
+export function ProjectPipeline() {
+  const id = useHashID();
+  return id ? <SelectedPipeline key={id} id={id} /> : <>
+    <PageHeader title={titles.pipeline} description="Chọn dự án để mở Pipeline.">
+      <RouteButton to="projects">Danh sách dự án</RouteButton>
+    </PageHeader>
+  </>;
+}
+
+function SelectedPipeline({ id }: { id: string }) {
+  const path = `/${encodeURIComponent(id)}`;
+  const project = useProjects<Project>(path);
+  return project.data ? <PipelineView project={project.data} path={path + '/workflow'} /> : <>
+    <PageHeader title={titles.pipeline} description="Workflow dự án">
+      <RouteButton to="projects">Danh sách dự án</RouteButton>
+    </PageHeader>
+    <LoadStatus error={project.error} reload={project.reload} />
+  </>;
+}
+
+function PipelineView({ project, path }: { project: Project; path: string }) {
+  const query = useProjects<Workflow>(path, 3000);
+  const [action, setAction] = useState(false);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const data = query.data;
+  async function submit(endpoint: 'start' | 'plan-review', payload: object = {}) {
+    if (action) return;
+    setAction(true);
+    setError('');
+    try {
+      await requestProject(`${path}/${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Xom-Request': '1' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(8000),
+      });
+      setFeedback('');
+      query.reload();
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setAction(false);
+    }
+  }
+  return <>
+    <PageHeader title={titles.pipeline} description={project.name}>
+      {data?.stages.length === 0 && project.mode !== 'manual' &&
+        <Button variant="primary" disabled={action} onClick={() => void submit('start')}>Bắt đầu lập kế hoạch</Button>}
+    </PageHeader>
+    <ProjectNav id={project.id} current="pipeline" />
+    {error && <p role="alert" className="mb-4">{error}</p>}
+    {!data ? <LoadStatus error={query.error} reload={query.reload} /> :
+      <div className="grid dashboard-grid">
+        <Panel title="Workflow">
+          {!data.stages.length ? <Empty>{project.mode === 'manual'
+            ? 'Dự án Manual tạo task từ Task Board.' : 'Bắt đầu để chạy lần lượt ba bước lập kế hoạch.'}</Empty> :
+            <ol className="pipeline m-0 list-none p-0">
+              {data.stages.map((stage, index) => {
+                const previous = data.stages[index - 1];
+                let status = workflowLabels[stage.state] ?? stage.state;
+                if (stage.state === 'queued' && previous && previous.state !== 'passed') status = 'Chờ bước trước';
+                else if (stage.state === 'queued' && stage.agentId === 'designer' && data.plan.state !== 'approved') status = 'Chờ Owner duyệt';
+                const flavor = stage.state === 'passed' ? 'done' :
+                  ['dispatching', 'running'].includes(stage.state) ? 'running' : 'waiting';
+                return <li key={stage.id} className={`stage ${flavor} flex-wrap`}>
+                  <div className="list-body"><a href={`#task-detail?id=${encodeURIComponent(stage.id)}`}><strong>{stage.title}</strong></a>
+                    <small>{workflowAgents[stage.agentId] ?? stage.agentId}</small></div>
+                  <span className={`badge ${flavor === 'done' ? 'green' : flavor === 'running' ? 'purple' : ''}`}>{status}</span>
+                </li>;
+              })}
+            </ol>}
+        </Panel>
+        <Panel title="Điểm phê duyệt">
+          <div className="stack">
+            <div className="row between"><strong>Kế hoạch sản phẩm</strong><span className={`badge ${data.plan.state === 'approved' ? 'green' : 'amber'}`}>
+              {data.plan.state === 'approved' ? 'Đã duyệt' : data.plan.state === 'pending' ? 'Chờ Owner duyệt' : 'Chờ bản kế hoạch'}
+            </span></div>
+            {data.plan.output && <pre className="m-0 whitespace-pre-wrap break-words">{data.plan.output}</pre>}
+            {data.plan.state === 'pending' && <form className="form" onSubmit={event => {
+              event.preventDefault();
+              if (feedback.trim()) void submit('plan-review', { decision: 'changes_requested', version: data.plan.version, feedback });
+            }}>
+              <label className="field"><span>Yêu cầu sửa kế hoạch</span>
+                <textarea value={feedback} maxLength={250} onChange={event => setFeedback(event.target.value)} rows={3} />
+              </label>
+              <div className="actions">
+                <Button type="button" variant="primary" disabled={action || !data.plan.output?.trim()}
+                  onClick={() => void submit('plan-review', { decision: 'approved', version: data.plan.version })}>Duyệt kế hoạch</Button>
+                <Button type="submit" disabled={action || !feedback.trim()}>Gửi yêu cầu sửa</Button>
+              </div>
+            </form>}
+          </div>
+        </Panel>
+      </div>}
+  </>;
 }
 
 export function ProjectTasksRoute() {

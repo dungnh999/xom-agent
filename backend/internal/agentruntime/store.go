@@ -62,11 +62,12 @@ type Summary struct {
 
 type Task struct {
 	Summary
-	Prompt      string `json:"prompt"`
-	Output      string `json:"output"`
-	runID       string
-	instruction string
-	timeout     int
+	Prompt       string `json:"prompt"`
+	Output       string `json:"output"`
+	runID        string
+	instruction  string
+	timeout      int
+	workflowStep int
 }
 
 type Event struct {
@@ -186,11 +187,11 @@ func summaryFields(t *Summary) []any {
 	return []any{&t.ID, &t.AgentID, &t.Title, &t.State, &t.Code, &t.Attempt, &t.CreatedAt, &t.UpdatedAt, &t.ProjectID}
 }
 
-const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, timeout FROM runtime_task "
+const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, timeout, COALESCE(workflow_step, 0) FROM runtime_task "
 
 func scanTask(row *sql.Row) (Task, error) {
 	var t Task
-	args := append(summaryFields(&t.Summary), &t.Prompt, &t.Output, &t.runID, &t.instruction, &t.timeout)
+	args := append(summaryFields(&t.Summary), &t.Prompt, &t.Output, &t.runID, &t.instruction, &t.timeout, &t.workflowStep)
 	err := row.Scan(args...)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errMissing
@@ -217,29 +218,11 @@ func (s *Service) enqueue(ctx context.Context, agentID, title, prompt, projectID
 			return Task{}, err
 		}
 	}
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM runtime_task WHERE state IN ('queued','paused')`).Scan(&count); err != nil {
+	if err := requireQueueSpace(ctx, tx, 1); err != nil {
 		return Task{}, err
 	}
-	if count >= 100 {
-		return Task{}, errFull
-	}
-	id, now := randomID(), time.Now().Unix()
-	result, err := tx.ExecContext(ctx, `
-		INSERT INTO runtime_task (id, run_id, agent_id, title, prompt, instruction, timeout, state, created_at, updated_at, project_id)
-		SELECT ?, ?, id, ?, ?, instruction, timeout, 'queued', ?, ?, NULLIF(?, '') FROM runtime_agent WHERE id=? AND enabled=1
-	`, id, id, title, prompt, now, now, projectID, agentID)
+	id, err := insertTask(ctx, tx, agentID, title, prompt, projectID, 0)
 	if err != nil {
-		return Task{}, err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return Task{}, err
-	}
-	if n == 0 {
-		return Task{}, errState
-	}
-	if err := record(ctx, tx, id, "queued", "", now); err != nil {
 		return Task{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -247,6 +230,36 @@ func (s *Service) enqueue(ctx context.Context, agentID, title, prompt, projectID
 	}
 	s.notify()
 	return s.task(ctx, id)
+}
+
+func requireQueueSpace(ctx context.Context, tx *sql.Tx, additional int) error {
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM runtime_task WHERE state IN ('queued','paused')").Scan(&count); err != nil {
+		return err
+	}
+	if count+additional > 100 {
+		return errFull
+	}
+	return nil
+}
+
+func insertTask(ctx context.Context, tx *sql.Tx, agentID, title, prompt, projectID string, step int) (string, error) {
+	id, now := randomID(), time.Now().Unix()
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO runtime_task (id, run_id, agent_id, title, prompt, instruction, timeout, state, created_at, updated_at, project_id, workflow_step)
+		SELECT ?, ?, id, ?, ?, instruction, timeout, 'queued', ?, ?, NULLIF(?, ''), NULLIF(?, 0) FROM runtime_agent WHERE id=? AND enabled=1
+	`, id, id, title, prompt, now, now, projectID, step, agentID)
+	if err != nil {
+		return "", err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", errState
+	}
+	return id, record(ctx, tx, id, "queued", "", now)
 }
 
 func record(ctx context.Context, tx *sql.Tx, id, state, code string, now int64) error {

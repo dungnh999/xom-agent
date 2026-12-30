@@ -25,6 +25,7 @@ const codeLabel: Record<string, string> = {
   usage_limited: 'ChatGPT báo giới hạn sử dụng.',
   deadline: 'Đã hết thời gian chạy.',
   cancel_requested: 'Owner yêu cầu hủy.',
+  plan_revision_requested: 'Owner yêu cầu sửa kế hoạch.',
   worker_interrupted: 'Worker đã bị gián đoạn.',
   invalid_input: 'Kiểm tra lại dữ liệu đã nhập.',
   not_found: 'Không tìm thấy dữ liệu.',
