@@ -60,7 +60,7 @@ dc up --build -d app &&
 curl --fail --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health
 ```
 
-API phải trả `{"sqlite":"available"}`. Giữ app ở loopback hoặc xem qua SSH tunnel khi chưa có Owner auth.
+API phải trả `{"sqlite":"available"}`. Giữ app ở loopback hoặc mở qua SSH tunnel. Với bản Phase 01, xem [cách thiết lập Owner](../README.md#thiết-lập-owner-lần-đầu) để mở workspace trên trình duyệt.
 
 ## 2. Sandbox và tách account trước đăng nhập
 

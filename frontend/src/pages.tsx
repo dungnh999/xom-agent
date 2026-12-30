@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Activity, Box, FolderOpen, KeyRound, Plus, RefreshCw } from 'lucide-react';
 import { Brand, NasResources, ThemeSelect, type Theme } from './components/app-shell';
 import { Button } from './components/ui/button';
+import { readAudit, signIn, type AuditEvent, type Owner, type OwnerSession } from './owner-api';
 import { dashboardStats, titles, type Route } from './routes';
 
 function PageHeader({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
@@ -180,7 +181,7 @@ function Monitoring({ status, refresh }: ReturnType<typeof useHealth>) {
 
 type ThemeProps = { theme: Theme; setTheme: (theme: Theme) => void };
 
-function Settings({ theme, setTheme }: ThemeProps) {
+function Settings({ theme, setTheme, owner }: ThemeProps & { owner: Owner }) {
   return (
     <>
       <PageHeader title="System Settings" description="Thiết lập tài nguyên, bảo mật và giao diện xóm Agent." />
@@ -193,13 +194,15 @@ function Settings({ theme, setTheme }: ThemeProps) {
         </Panel>
         <Panel title="Bảo mật">
           <div className="kv">
-            <div><span>Owner authentication</span><b>Chưa khả dụng</b></div>
+            <div><span>Owner authentication</span><b>Đang bật</b></div>
             <div><span>Public Codex CLI</span><b>Tắt</b></div>
             <div><span>Paid API fallback</span><b>Tắt</b></div>
           </div>
         </Panel>
         <Panel title="Giao diện & Ngôn ngữ"><ThemeSelect theme={theme} setTheme={setTheme} /></Panel>
-        <Panel title="Thông tin máy chủ"><Empty>Chưa có dữ liệu từ NAS</Empty></Panel>
+        <Panel title="Thông tin hệ thống">
+          <div className="kv"><div><span>Workspace</span><b className="break-words min-w-0">{owner.workspace}</b></div></div>
+        </Panel>
         <Panel title="Dữ liệu & Backup">
           <div className="actions"><RouteButton to="backup">Backup & Restore</RouteButton><RouteButton to="activity">Audit Logs</RouteButton></div>
         </Panel>
@@ -301,7 +304,6 @@ const pendingLayouts = {
   git: ['Commit history', 'Changes'],
   approvals: ['Yêu cầu phê duyệt'],
   'approval-detail': ['Bản nghiệm thu', 'Quyết định', 'Thông tin'],
-  activity: ['Hoạt động gần đây', 'Audit logs'],
   notifications: ['Thông báo công việc'],
   backup: ['Tạo bản sao lưu', 'Khôi phục dữ liệu'],
 } as const;
@@ -326,33 +328,117 @@ function PendingLayout({ route }: { route: keyof typeof pendingLayouts }) {
   );
 }
 
-export function AuthPage({ route }: { route: 'login' | 'setup' }) {
-  const setup = route === 'setup';
+export function AuthStatus({ error, onRetry }: { error: boolean; onRetry: () => void }) {
   return (
     <main className="auth-shell">
       <section className="auth-card card">
         <Brand />
-        <PageHeader title={titles[route]} description={setup ? 'Thiết lập lần đầu cho xóm Agent trên NAS.' : 'Owner workspace'} />
-        <fieldset className="form m-0 border-0 p-0" disabled>
-          {setup && <label className="field"><span>Tên hệ thống</span><input defaultValue="xóm Agent" /></label>}
-          {setup && <label className="field"><span>Tên Owner</span><input /></label>}
-          <label className="field"><span>Email</span><input type="email" /></label>
-          <label className="field"><span>Mật khẩu</span><input type="password" /></label>
-          <Button variant="primary">{setup ? 'Hoàn tất thiết lập' : 'Vào workspace'}</Button>
-        </fieldset>
-        <p className="muted mt-3">Xác thực Owner chưa khả dụng trong Phase 00.</p>
-        <div className="actions mt-3"><RouteButton to={setup ? 'login' : 'setup'}>{titles[setup ? 'login' : 'setup']}</RouteButton></div>
+        {error ? (
+          <><p role="alert">Không kết nối được dịch vụ xác thực.</p><Button onClick={onRetry}>Thử lại</Button></>
+        ) : <p role="status">Đang kiểm tra phiên Owner…</p>}
       </section>
     </main>
   );
 }
 
-export function WorkspacePage({ route, theme, setTheme, health }: ThemeProps & {
-  route: Exclude<Route, 'login' | 'setup'>; health: ReturnType<typeof useHealth>;
+export function AuthPage({ route, onAuthenticated, onRetry }: {
+  route: 'login' | 'setup';
+  onAuthenticated: (session: OwnerSession) => void;
+  onRetry: () => void;
+}) {
+  const setup = route === 'setup';
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const form = new FormData(event.currentTarget);
+    const fields = setup ? ['workspace', 'name', 'email', 'password', 'setupCode'] : ['email', 'password'];
+    const payload = Object.fromEntries(fields.map(name => [name, String(form.get(name) ?? '')]));
+    setPending(true);
+    setError('');
+    try {
+      onAuthenticated(await signIn(route, payload));
+    } catch (cause) {
+      setError(cause instanceof Error && cause.name === 'Error' ? cause.message : 'Không kết nối được dịch vụ xác thực.');
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <main className="auth-shell">
+      <section className="auth-card card">
+        <Brand />
+        <PageHeader title={titles[route]} description={setup ? 'Thiết lập lần đầu cho xóm Agent.' : 'Owner workspace'} />
+        <form onSubmit={submit}>
+          <fieldset className="form m-0 border-0 p-0" disabled={pending}>
+            {setup && <label className="field"><span>Tên hệ thống</span><input name="workspace" defaultValue="xóm Agent" maxLength={80} required /></label>}
+            {setup && <label className="field"><span>Tên Owner</span><input name="name" autoComplete="name" maxLength={80} required /></label>}
+            <label className="field"><span>Email</span><input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
+            <label className="field"><span>Mật khẩu</span><input name="password" type="password" autoComplete={setup ? 'new-password' : 'current-password'}
+              minLength={setup ? 15 : undefined} maxLength={1024} required /></label>
+            {setup && <label className="field"><span>Mã thiết lập</span><input name="setupCode" type="password" autoComplete="off" maxLength={43} required /></label>}
+            <Button variant="primary" type="submit">{pending ? 'Đang xác thực…' : setup ? 'Hoàn tất thiết lập' : 'Vào workspace'}</Button>
+          </fieldset>
+        </form>
+        {error && <div className="stack mt-3"><p role="alert">{error}</p><Button onClick={onRetry}>Kiểm tra lại</Button></div>}
+      </section>
+    </main>
+  );
+}
+
+const auditLabels: Record<string, string> = {
+  'owner.setup': 'Thiết lập Owner',
+  'owner.login': 'Đăng nhập',
+  'owner.login_failed': 'Đăng nhập thất bại',
+  'owner.logout': 'Đăng xuất',
+};
+
+function ActivityPage() {
+  const [events, setEvents] = useState<AuditEvent[]>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setError('');
+    setEvents(undefined);
+    readAudit(controller.signal).then(value => {
+      if (!controller.signal.aborted) setEvents(value);
+    }).catch(cause => {
+      if (!controller.signal.aborted) setError(cause instanceof Error && cause.name === 'Error' ? cause.message : 'Không tải được nhật ký.');
+    });
+    return () => controller.abort();
+  }, [attempt]);
+  return (
+    <>
+      <PageHeader title={titles.activity} description="Theo dõi hoạt động và nhật ký bảo mật." />
+      <div className="grid two">
+        <Panel title="Hoạt động gần đây"><Empty>Chưa có hoạt động nghiệp vụ</Empty></Panel>
+        <Panel title="Audit logs">
+          {error ? <div className="stack"><p role="alert">{error}</p><Button onClick={() => setAttempt(value => value + 1)}>Thử lại</Button></div>
+            : !events ? <p role="status">Đang tải nhật ký…</p>
+            : events.length === 0 ? <Empty>Chưa có nhật ký xác thực</Empty>
+            : <div className="table-wrap">
+              <table>
+                <thead><tr><th scope="col">Thời gian</th><th scope="col">Sự kiện</th></tr></thead>
+                <tbody>{events.map(event => (
+                  <tr key={event.id}><td>{new Date(event.occurredAt * 1000).toLocaleString('vi-VN')}</td><td>{auditLabels[event.action] ?? event.action}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>}
+        </Panel>
+      </div>
+    </>
+  );
+}
+
+export function WorkspacePage({ route, theme, setTheme, health, owner }: ThemeProps & {
+  route: Exclude<Route, 'login' | 'setup'>; health: ReturnType<typeof useHealth>; owner: Owner;
 }) {
   switch (route) {
     case 'dashboard': return <Dashboard status={health.status} />;
-    case 'settings': return <Settings theme={theme} setTheme={setTheme} />;
+    case 'settings': return <Settings theme={theme} setTheme={setTheme} owner={owner} />;
+    case 'activity': return <ActivityPage />;
     case 'accounts': return <Accounts />;
     case 'monitoring': return <Monitoring {...health} />;
     case 'project-create': return <ProjectCreate />;

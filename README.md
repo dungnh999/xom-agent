@@ -1,4 +1,4 @@
-# xóm Agent — Phase 00
+# xóm Agent
 
 App shell dùng React, TypeScript, Tailwind CSS và shadcn/ui. Container app phục vụ giao diện và API kiểm tra SQLite từ Go. Codex CLI chạy native qua hai worker systemd trên VPS Ubuntu. Xem [triển khai và nghiệm thu Phase 00 trên VPS](docs/PHASE_00_VPS.md).
 
@@ -8,6 +8,20 @@ curl --fail http://127.0.0.1:8080/api/health
 ```
 
 Mở [http://127.0.0.1:8080](http://127.0.0.1:8080) trên máy chạy Docker. Các màn hình chưa có API hiển thị trạng thái trống hoặc chưa khả dụng.
+
+## Thiết lập Owner lần đầu
+
+Sau khi cập nhật và khởi động app trên cùng volume SQLite, tạo mã thiết lập từ terminal có quyền quản trị Docker.
+
+```sh
+docker compose exec -T app /usr/local/bin/xom-agent owner setup-token
+```
+
+Trên VPS, dùng cùng dự án Compose và overlay như lúc khởi động app. Nếu đang dùng hàm `dc` trong runbook, chạy `dc exec -T app /usr/local/bin/xom-agent owner setup-token`. Mở ứng dụng qua localhost hoặc HTTPS và nhập mã vào màn hình Initial Setup. Với SSH tunnel, kết nối đến loopback của VPS và mở localhost trên máy cá nhân.
+
+Mã có hiệu lực 30 phút, dùng một lần. Tạo mã mới sẽ thay mã cũ. Giữ mã trong terminal riêng. Sau khi đã thiết lập Owner, dùng màn hình Login để đăng nhập. Activity & Audit Logs hiển thị nhật ký xác thực của ứng dụng.
+
+App áp dụng SQLite migrations trước khi nhận HTTP. Mật khẩu dùng Argon2id, phiên hết hạn sau 12 giờ và được truyền qua cookie `Secure`, `HttpOnly`, `SameSite=Strict`. Reverse proxy HTTPS cần giữ HTTP Host của trình duyệt để kiểm tra origin. [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [Go CrossOriginProtection](https://pkg.go.dev/net/http#CrossOriginProtection).
 
 ## Full UI Kit v1.0
 

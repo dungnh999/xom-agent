@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -12,12 +12,18 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
-
+	"xom-agent/internal/auth"
 	"xom-agent/internal/phase00"
+	"xom-agent/internal/storage"
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "owner" && os.Args[2] == "setup-token" {
+		if err := printSetupCode(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		os.Exit(phase00.CLI(os.Args[1:], os.Stdout, os.Stderr))
 	}
@@ -26,18 +32,30 @@ func main() {
 	}
 }
 
-func run() error {
-	db, err := sql.Open("sqlite3", "file:/data/xom-agent.sqlite?_busy_timeout=2000&_journal_mode=WAL")
+func printSetupCode() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	db, err := storage.Open(ctx, storage.DatabasePath)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(1)
-	startup, cancelStartup := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelStartup()
-	if err := db.PingContext(startup); err != nil {
+	code, err := auth.New(db).IssueSetupCode(ctx)
+	if err != nil {
 		return err
 	}
+	_, err = fmt.Fprintln(os.Stdout, code)
+	return err
+}
+
+func run() error {
+	startup, cancelStartup := context.WithTimeout(context.Background(), 10*time.Second)
+	db, err := storage.Open(startup, storage.DatabasePath)
+	cancelStartup()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +74,7 @@ func run() error {
 		_ = json.NewEncoder(w).Encode(map[string]string{"sqlite": status})
 	})
 	mux.HandleFunc("/api/", http.NotFound)
+	auth.New(db).Register(mux)
 	mux.Handle("/", http.FileServer(http.Dir("/app/web")))
 
 	server := &http.Server{
@@ -76,7 +95,7 @@ func run() error {
 	defer stop()
 	closed := make(chan error, 1)
 	go func() {
-		log.Print("xóm Agent Phase 00 listening on :8080")
+		log.Print("xóm Agent listening on :8080")
 		closed <- server.ListenAndServe()
 	}()
 

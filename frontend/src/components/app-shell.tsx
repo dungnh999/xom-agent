@@ -1,6 +1,7 @@
 import { Bell, ChevronRight, Cpu, HardDrive, Layers, MemoryStick, Menu, Search, Sun } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { groups, parentRoute, titles, type Route } from '../routes';
+import { signOut, type Owner } from '../owner-api';
 import { Button } from './ui/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from './ui/dialog';
 
@@ -142,8 +143,41 @@ function SearchDialog() {
   );
 }
 
-export function AppShell({ route, theme, setTheme, children }: {
+function OwnerMenu({ owner, onLogout }: { owner: Owner; onLogout: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  async function logout() {
+    setBusy(true);
+    setError(false);
+    try {
+      await signOut();
+      onLogout();
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <button className="avatar border-0" type="button" aria-label="Thiết lập Owner">O</button>
+      </DialogTrigger>
+      <DialogContent title="Owner workspace">
+        <div className="stack">
+          <div className="break-words"><b>{owner.name}</b><p className="muted">{owner.email}</p></div>
+          <DialogClose asChild><a className="btn" href="#settings">{titles.settings}</a></DialogClose>
+          <Button disabled={busy} onClick={logout}>{busy ? 'Đang đăng xuất…' : 'Đăng xuất'}</Button>
+          {error && <p role="alert">Đăng xuất thất bại. Vui lòng thử lại.</p>}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function AppShell({ route, theme, setTheme, owner, onLogout, children }: {
   route: Route; theme: Theme; setTheme: (theme: Theme) => void; children: ReactNode;
+  owner: Owner; onLogout: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [compact, setCompact] = useState(false);
@@ -207,18 +241,7 @@ export function AppShell({ route, theme, setTheme, children }: {
           <Button variant="icon" asChild>
             <a href="#notifications" aria-label="Thông báo"><Bell className="icon" /></a>
           </Button>
-          <Dialog>
-            <DialogTrigger asChild>
-              <button className="avatar border-0" type="button" aria-label="Thiết lập Owner">O</button>
-            </DialogTrigger>
-            <DialogContent title="Owner workspace">
-              <div className="stack">
-                {(['settings', 'setup', 'login'] as const).map(target => (
-                  <DialogClose asChild key={target}><a className="btn" href={`#${target}`}>{titles[target]}</a></DialogClose>
-                ))}
-              </div>
-            </DialogContent>
-          </Dialog>
+          <OwnerMenu owner={owner} onLogout={onLogout} />
         </header>
         <main id="content" className="content">{children}</main>
       </div>
