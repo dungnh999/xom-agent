@@ -4,6 +4,8 @@ Mặc định sáu Agent và task cũ vẫn thuộc Worker 01. Worker 02 ở tr�
 
 ## Cập nhật
 
+Từ migration v11, chạy [script cập nhật Workspace Advanced](DEVELOPER_WORKSPACE_VPS.md) để cài runner và sao lưu trước migration. Khối dưới đây dành cho các bản cũ.
+
 Chọn lúc Live Logs không có task đang chạy. Giữ nguyên Compose project, volume và credential. Khối lệnh kiểm tra sandbox cả hai worker trước khi chạy lại app.
 
 ```sh

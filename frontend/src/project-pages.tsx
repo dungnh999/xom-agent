@@ -1,3 +1,4 @@
+import { InteractivePreview, readReference } from './interactive-preview';
 import { FolderOpen, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from './components/ui/button';
@@ -402,15 +403,6 @@ const designActions: Record<string, string> = {
   approved: 'Đã duyệt', approval_invalidated: 'Hủy hiệu lực duyệt', selected: 'Đã chọn', revision_requested: 'Đã yêu cầu sửa',
 };
 
-function readReference(file: File) {
-  return new Promise<{ mediaType: string; data: string }>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve({ mediaType: file.type, data: String(reader.result).split(',')[1] });
-    reader.onerror = () => reject(new Error('Không thể đọc ảnh tham khảo.'));
-    reader.readAsDataURL(file);
-  });
-}
-
 function PreviewView({ project, path }: { project: Project; path: string }) {
   const query = useProjects<PreviewData>(path + '/mockup', 3000);
   const [device, setDevice] = useState<PreviewDevice>('desktop');
@@ -593,8 +585,9 @@ function PreviewView({ project, path }: { project: Project; path: string }) {
 }
 
 type WorkRoute = 'files' | 'source' | 'git' | 'preview';
-type WorkArtifact = { version: string; commit: string; diff: string; files: Record<string, string>; preview: string; build: string };
+type WorkArtifact = { interactive: boolean; restoredFrom?: string; version: string; commit: string; diff: string; files: Record<string, string>; preview: string; build: string };
 type WorkData = {
+  imported?: string; latest?: string; canRollback: boolean; failure?: string;
   kind: string; canStart: boolean; approvedVersion?: string; state?: string; review?: string; taskId?: string;
   history: { version: string; commit: string; step: number }[]; artifact?: WorkArtifact;
 };
@@ -624,7 +617,7 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
   const query = useProjects<WorkData>(version ? `${path}?version=${encodeURIComponent(version)}` : path, 4000);
   const data = query.data;
   const artifact = data?.artifact;
-  async function submit(action: 'start' | 'review', payload: object = {}) {
+  async function submit(action: 'start' | 'review' | 'import' | 'rollback', payload: object = {}) {
     if (pending) return;
     setPending(true);
     setError('');
@@ -633,9 +626,10 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Xom-Request': '1' },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(32000),
       });
       setFeedback('');
+      setVersion('');
       query.reload();
     } catch (cause) {
       setError((cause as Error).message);
@@ -643,7 +637,7 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
       setPending(false);
     }
   }
-  const file = artifact && (selectedFile in artifact.files ? selectedFile : 'index.html');
+  const file = artifact && (Object.hasOwn(artifact.files,selectedFile) ? selectedFile : Object.keys(artifact.files)[0]);
   return <>
     <PageHeader title={titles[route]} description={project.name}>
       <Button asChild><a href={pipelineLink(project.id)}>Pipeline</a></Button>
@@ -658,12 +652,31 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
     {error && <p className="mb-4" role="alert">{error}</p>}
     {!data ? <LoadStatus error={query.error} reload={query.reload} /> :
       <div className="stack">
+        {data.imported && <p className="mono break-all">GitHub · {data.imported}</p>}
+        {!data.imported && !data.taskId && !artifact && <details className="card pad">
+          <summary>Nhập repository GitHub</summary>
+          <form className="form mt-3" onSubmit={event => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            void submit('import', { repository: fields.get('repo'), revision: fields.get('sha'), confirmed: true });
+          }}>
+            <label className="field"><span>Repository công khai</span>
+              <input name="repo" placeholder="owner/repository" required defaultValue={project.referenceUrl?.replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '')} />
+            </label>
+            <label className="field"><span>Commit SHA (40 ký tự)</span>
+              <input name="sha" pattern="[a-f0-9]{40}" required />
+            </label>
+            <label><input type="checkbox" required /> Cho phép nhập một lần và gửi source cho Developer xử lý.</label>
+            <Button type="submit" disabled={pending}>Nhập commit</Button>
+          </form>
+        </details>}
+        {data.failure && <Panel title="Build Logs"><pre role="alert" className="overflow-auto max-h-64">{data.failure}</pre></Panel>}
         {data.taskId && <Panel title="Tiến độ Developer" action={
           <Button asChild><a href={taskLink(data.taskId)}>Chi tiết task</a></Button>}>
           <p>{workflowLabels[data.state ?? ''] ?? data.state} {data.review === 'approved' ? '· Sẵn sàng bàn giao QA' : ''}</p>
         </Panel>}
         {!artifact ? <Empty>{data.canStart ? 'Bắt đầu để tạo source và bản build đầu tiên.' :
-          data.kind !== 'idea' ? 'Dự án cần luồng nhập repository có Owner duyệt. Chưa có bản import.' :
+          data.kind !== 'idea' && !data.imported ? 'Dự án cần luồng nhập repository có Owner duyệt. Chưa có bản import.' :
           data.taskId ? 'Chờ Developer tạo bản build.' : 'Chờ Owner duyệt mockup.'}</Empty> : <>
           <label className="field"><span>Phiên bản artifact</span>
             <select value={version} onChange={event => setVersion(event.target.value)}>
@@ -680,32 +693,45 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
           </div>}
           {route === 'git' && <Panel title="Git Changes">
             <p className="mono mb-2 break-all">{artifact.commit}</p>
+            {artifact.interactive && <p className="mono break-all">workspace/{artifact.version}</p>}
+            {artifact.restoredFrom && <p className="break-all">Khôi phục từ {artifact.restoredFrom}</p>}
+            {data.canRollback && <Button disabled={pending} onClick={() =>
+              void submit('rollback', { current: data.latest, version: artifact.version })}>Khôi phục thành phiên bản mới</Button>}
             <pre className="card pad overflow-auto max-h-96" tabIndex={0}>{artifact.diff || 'Không có thay đổi tệp.'}</pre>
           </Panel>}
-          {route === 'preview' && <Panel title="Bản build tĩnh">
+          {route === 'preview' && <Panel title="Product Preview">
             <div className="filters" role="group" aria-label="Kích thước thiết bị">
               {devices.map(option => <Button key={option.id} aria-pressed={device === option.id}
                 variant={device === option.id ? 'primary' : 'default'} onClick={() => setDevice(option.id)}>{option.label}</Button>)}
             </div>
+            {artifact.interactive ? <InteractivePreview key={artifact.version} version={artifact.version} path={path} device={device} /> :
             <div className="preview-shell">
               <iframe title="Preview bản build" sandbox="" referrerPolicy="no-referrer" className="build-frame" data-device={device} srcDoc={artifact.preview} />
-            </div>
+            </div>}
           </Panel>}
           <div className="grid two">
             <Panel title="Artifact"><code className="break-all">{artifact.version}</code></Panel>
-            <Panel title="Build Logs"><p>{artifact.build}</p></Panel>
+            <Panel title="Build Logs"><pre className="overflow-auto max-h-64">{artifact.build}</pre></Panel>
           </div>
-          {route === 'preview' && data.review === 'pending' && <Panel title="Owner duyệt bản build">
-            <form className="form" onSubmit={event => {
+          {route === 'preview' && (data.review === 'pending' || data.review === 'approved') && <Panel title="Owner duyệt bản build">
+            <form className="form" onSubmit={async event => {
               event.preventDefault();
-              if (feedback.trim()) void submit('review', { version: artifact.version, decision: 'changes_requested', feedback });
+              const files = new FormData(event.currentTarget).getAll('references').filter((item): item is File => item instanceof File && !!item.name);
+              if (files.length > 2) { setError('Chọn tối đa 2 ảnh.'); return; }
+              try {
+                const references = await Promise.all(files.map(readReference));
+                if (feedback.trim()) await submit('review', { version: artifact.version, decision: 'changes_requested', feedback, references });
+              } catch (cause) { setError((cause as Error).message); }
             }}>
+              <label className="field"><span>Ảnh tham khảo · tối đa 2 ảnh PNG/JPEG, 320 KiB và 2048 × 2048 px mỗi ảnh</span>
+                <input type="file" name="references" multiple accept="image/png,image/jpeg" />
+              </label>
               <label className="field"><span>Phản hồi chỉnh sửa</span>
                 <textarea value={feedback} rows={3} maxLength={500} onChange={event => setFeedback(event.target.value)} />
               </label>
               <div className="actions">
-                <Button variant="primary" disabled={pending} onClick={() =>
-                  void submit('review', { version: artifact.version, decision: 'approved' })}>Duyệt bản build</Button>
+                {data.review === 'pending' && <Button variant="primary" disabled={pending} onClick={() =>
+                  void submit('review', { version: artifact.version, decision: 'approved' })}>Duyệt bản build</Button>}
                 <Button type="submit" disabled={pending || !feedback.trim()}>Yêu cầu chỉnh sửa</Button>
               </div>
             </form>

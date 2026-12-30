@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"xom-agent/internal/phase00"
+	"xom-agent/internal/workspace"
 )
 
 const Endpoint = "/v1/runtime"
@@ -30,6 +31,7 @@ type Request struct {
 	Instruction string           `json:"instruction,omitempty"`
 	Prompt      string           `json:"prompt,omitempty"`
 	Timeout     int              `json:"timeout,omitempty"`
+	Source      string           `json:"source,omitempty"`
 	References  []ReferenceImage `json:"references,omitempty"`
 }
 
@@ -39,7 +41,15 @@ func ValidText(value string, limit int) bool {
 }
 
 func (r Request) Valid() bool {
-	if len(r.References) > MaxReferenceImages || (r.Action != "revise" && len(r.References) != 0) {
+	if r.Source != "" {
+		if r.Action != "develop" {
+			return false
+		}
+		if _, err := workspace.Parse(r.Source); err != nil {
+			return false
+		}
+	}
+	if len(r.References) > MaxReferenceImages || (r.Action != "develop" && r.Action != "revise" && len(r.References) != 0) {
 		return false
 	}
 	for _, reference := range r.References {
@@ -144,7 +154,7 @@ func (c *Client) Call(ctx context.Context, input Request) (Result, error) {
 	}
 	defer res.Body.Close()
 	var result Result
-	if err := json.NewDecoder(io.LimitReader(res.Body, 8*ResultLimit)).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, 3*workspace.MaxBundle)).Decode(&result); err != nil {
 		return Result{}, err
 	}
 	if res.StatusCode >= 400 {

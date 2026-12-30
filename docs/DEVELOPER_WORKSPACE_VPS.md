@@ -1,20 +1,82 @@
-# Developer Workspace MVP trên VPS
+# Developer Workspace Advanced trên VPS
 
-## Triển khai
+## Phạm vi và quyền
 
-Chạy khối [cập nhật app và hai Worker cho Designer Revision](DESIGNER_REVISION_VPS.md#cập-nhật-app-và-worker) khi không có task đang chạy. Giữ nguyên Compose project và volume SQLite. Workspace dùng migration v9. Migration v10 bổ sung lịch sử thiết kế và cổng duyệt theo phiên bản. Lượt sandbox của mỗi Worker kiểm tra thêm trình ghi HTML tĩnh chạy dưới `workspace-write`. Nếu sandbox FAIL, dừng trước khi tạo task.
+Dành cho Ubuntu 24.04 amd64 có app và hai socket Worker tại `/opt/xom-agent`. Người triển khai cần Git, Docker Compose, sudo và quyền ghi bản sao. Tài khoản giám sát chỉ dùng để đo. Owner duyệt trước khi cập nhật máy chủ. Đóng preview và chờ Task Board, Live Logs và hai Worker rảnh. Kiểm tra dung lượng cho bản sao toàn bộ volume app và image có Firefox, Node, Go, GCC.
 
-## Nghiệm thu một dự án thật
+```bash
+cd /opt/xom-agent
+docker compose ls -a
+df -h "$HOME" /opt/xom-agent /var/lib/docker
+git status --short --branch
+```
 
-1. Dùng dự án **Build from Idea** đã duyệt PRD. Trong **Preview**, tạo hoặc mở Designer Mockup rồi duyệt đúng bản cần dùng. Mở **Developer Workspace → Bắt đầu triển khai** một lần.
-2. Trong Pipeline, xác nhận **Triển khai trang tĩnh** chạy trước **Hoàn thiện và build preview**. Giữ tổng concurrency 1 và đối chiếu Worker theo tài khoản được phân công. Nếu Worker bị giới hạn quota, xử lý trong AI Accounts theo [runbook quota](ACCOUNT_RECOVERY_VPS.md). Source của checkpoint đã hoàn tất vẫn mở được.
-3. Khi bản build cuối hoàn tất, mở **Files → Source** để xem `index.html` và CSS. Mở **Git** để kiểm tra SHA, diff và phiên bản trong danh sách. **Artifact** và **Build Logs** hiển thị ID lượt build và kết quả kiểm tra source tĩnh.
-4. Mở **Product Preview** trong trình duyệt Codex. Kiểm tra Desktop, Tablet và Điện thoại. Mở cùng mục từ dự án khác và xác nhận danh sách phiên bản chỉ chứa artifact của dự án đó. Với kiểm tra phục hồi, restart riêng app rồi mở lại đúng SHA.
-5. Chọn **Yêu cầu chỉnh sửa** nếu cần tạo một checkpoint kế tiếp, hoặc **Duyệt bản build** để lưu ID chính xác cho bước bàn giao QA. Ghi SHA và trạng thái vào tiến độ. Không đăng các nội dung PRD, source riêng hoặc cookie phiên lên chat.
+Mặc định dùng project `xom-agent-phase00` và `/etc/xom-agent/compose.env`. Nếu cài đặt khác, xuất đúng `XOM_COMPOSE_PROJECT`, `XOM_BIND_IP`, `XOM_PORT` của dịch vụ hiện hành. Xác nhận SHA đã duyệt trước khi chạy. Lệnh dưới đây lấy main và yêu cầu working tree sạch.
 
-## Phạm vi thực thi
+```bash
+(
+  set -eu
+  cd /opt/xom-agent
+  test "$(git branch --show-current)" = main
+  test -z "$(git status --porcelain)"
+  git fetch origin main
+  git merge --ff-only origin/main
+  test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+  git log -1 --oneline
+  bash scripts/deploy-workspace-vps.sh
+)
+```
 
-- Native Codex nhận nguyên văn yêu cầu, PRD, đề xuất design system và dữ liệu mockup đã duyệt, cộng source của checkpoint trước trong bước phụ thuộc. Chỉ chấp nhận một bundle dữ liệu gồm `index.html`, CSS và JS tùy chọn, tối đa 28 KiB. Vòng sinh nội dung dùng sandbox read-only, vô hiệu shell, unified exec, web search và subagents. Worker chạy trình ghi cố định trong một thư mục mới với `workspace-write` và tắt network của sandbox. Build kiểm tra dữ liệu và đọc lại tệp đã ghi. Không có lệnh build từ repository, lifecycle script hoặc cài dependency.
-- Checkpoint đã qua kiểm tra được lưu theo project trong volume app tại `/data/workspaces/<project-id>/`, gồm `source/`, `docs/`, `artifacts/`, `logs/`, `previews/` và Git cục bộ. SQLite lưu liên kết task, phiên bản và quyết định duyệt. Phần chưa hoàn tất của một run bị ngắt không trở thành checkpoint.
-- Preview dùng HTML/CSS đã lọc của bản build, qua API Owner, trong iframe sandbox với origin riêng. JavaScript lưu để xem source. Preview không chạy JS, gửi form, tải tài nguyên ngoài hoặc mở link affiliate. Không có URL preview công khai, Git remote, push hoặc bước deploy.
-- Existing Project giữ URL repository để chuẩn bị luồng import. Fetch/clone có Owner duyệt và luồng QA thực thi là các bước tiếp theo. Trạng thái **Sẵn sàng bàn giao QA** chỉ xác nhận artifact đã được Owner duyệt.
+[Script](../scripts/deploy-workspace-vps.sh) kiểm tra Compose cơ sở và overlay, build app và runner, kiểm tra AppArmor, Seccomp và chạy fixture cách ly. Script dừng app, chép `/data` gồm SQLite WAL, source và Git vào `$HOME/xom-agent-pre-v11.XXXXXXXX/data.tar`, kiểm tra có SQLite, cập nhật Worker native, cài socket runner và kiểm tra hai sandbox. Sau khi kiểm tra JS qua socket đạt, app mở lại cùng volume và chạy migration v11. Cần thấy `passed/ok` cho sandbox 01 và 02, `PASS` của runner và health `{"sqlite":"available"}`. Giữ Worker 02 tắt trong Accounts nếu Owner chưa cấp phép.
+
+Nếu preflight hoặc sandbox lỗi, dừng nghiệm thu. Ghi code, job ID, thời điểm và kiểm tra [Phase 00](PHASE_00_VPS.md). Kiểm tra `systemctl status xom-project.socket` và các unit Worker. Nếu lỗi sau khi dừng app, xử lý nguyên nhân rồi chạy lại script. Giữ riêng bản sao đầu tiên. Khi cần quay về v10, phục hồi archive trước nâng cấp vào volume mới với app và Worker ở cùng SHA cũ. Đối soát dữ liệu phát sinh sau backup trước khi đổi volume. Rollback trong tab Git chỉ khôi phục source và artifact của dự án.
+
+## Chính sách thực thi
+
+- Worker 01 và 02 dùng chung khóa với runner, tổng concurrency 1. Worker nhận source đúng dự án qua RPC. Codex đọc ngữ cảnh và có thể yêu cầu thêm file theo đường dẫn trong snapshot. Worker ghép các file thay đổi, giữ các file khác và ghi vào thư mục riêng bằng trình ghi cố định trong sandbox. Giới hạn 4 MiB JSON mỗi snapshot, tối đa 512 file, mỗi file 1 MiB kể cả base64, tối đa 12 cấp thư mục. Các checkpoint tích lũy trong volume, cần theo dõi dung lượng đĩa.
+- Stage build image tải các gói đã khai báo trong [Dockerfile runner](../runtime/project/Dockerfile). Chính sách mặc định chỉ dùng toolchain được đóng gói sẵn, React 19, TypeScript, Vite, Go 1.25 và go-sqlite3 v1.14.32. Owner kiểm tra thay đổi dependency trước khi rebuild image. Môi trường dự án offline, bỏ qua npm lifecycle và Vite config của repository. Dùng `index.html` tại root hoặc `frontend/`, module TSX qua Vite, test Node `*.test.mjs`, Go package main tại root hoặc `backend/` có go.mod, go.sum và `*_test.go`.
+- App chỉ kết nối Unix socket. systemd gọi lệnh Docker cố định, mỗi lần một container UID 1000, không mount host, không Docker socket, network none, rootfs read-only, bỏ capabilities, no-new-privileges, Seccomp và AppArmor mặc định. CPU 1 core, RAM 1280 MiB, tmpfs 512 MiB, 192 PID, 300 giây tối đa. Worker native giới hạn CPU 150%, RAM 2 GiB mỗi unit. Hạn RPC build 150 giây. Log runner giữ 8192 ký tự cuối, diff tối đa 256 KiB. Nếu thiếu runner hoặc build/test lỗi, kiểm tra Build Logs và sửa trước khi duyệt.
+- Firefox chạy riêng trong container preview. Page nhận ảnh JPEG và gửi thao tác qua API Owner có CSRF. JavaScript, file upload, storage và API thử nghiệm ở phiên riêng. Dùng `127.0.0.1:8090`, route `/api/*`, bao gồm `/api/health` cho Go. SQLite runtime nằm trong tmpfs và được xóa theo phiên. Preview sử dụng web và binary Go đã build của đúng checkpoint. Phiên đóng sau 45 giây rảnh hoặc tối đa 5 phút. Dừng preview để nhả hàng đợi. Artifact v9/v10 vẫn dùng HTML đã lọc đến khi tạo build mới.
+- GitHub cho phép nhập một lần repository công khai theo `owner/repo` và SHA 40 ký tự từ codeload.github.com sau khi Owner xác nhận. Chỉ nhập trước task Developer đầu tiên. Giới hạn ZIP 4 MiB, từ chối đường dẫn bất hợp lệ, symlink, thông tin xác thực theo tên file, submodule ngoài snapshot và file vượt giới hạn. Kiểm tra source trước khi cho phép gửi tới Developer. Mỗi checkpoint có nhánh cục bộ `workspace/<run-id>`. Không có remote ghi, push, merge hoặc deploy sản phẩm tự động.
+
+## Nghiệm thu tự động trong container
+
+Chạy trên VPS khi Worker rảnh sau khi sandbox đạt. Lệnh gửi fixture qua đúng socket của systemd và dùng khóa chung. Mỗi fixture chạy trong container mới.
+
+```bash
+cd /opt/xom-agent
+sudo python3 scripts/tests/project-runner.py --socket
+```
+
+Kỳ vọng `JS_OK 0 0` cho JS tĩnh, test isolation đạt, Vite build thành công, log canvas thay đổi khi chỉnh sáng và tương phản, Before trở về giá trị ban đầu, After khôi phục giá trị đã chỉnh và xuất được PNG. Go test thực hiện migration và đọc ghi SQLite, Firefox nhận `SQLite ready` từ API. Fixture dùng [source kiểm thử](../scripts/tests/projects), tách biệt với bài thử Codex thật.
+
+## Nghiệm thu bằng Codex và Owner
+
+1. Sau khi sandbox đạt, vào **AI Accounts → Account 01 → Kiểm tra**. Kiểm tra phiên ChatGPT và quota. Tạo **Build from Idea**, chọn Semi-auto, giao Worker 01 và nhập yêu cầu sau.
+
+   > Tạo ứng dụng React TypeScript Vite sửa ảnh trong trình duyệt. Cho chọn ảnh PNG/JPEG, chỉnh sáng và tương phản bằng thanh trượt, chuyển Before/After, xuất PNG theo đúng kích thước. Dùng canvas, có trạng thái lỗi, test và hướng dẫn. Hỗ trợ desktop, tablet và mobile.
+
+2. Chạy Pipeline, Owner duyệt PRD và đúng mockup. Chọn **Developer Workspace → Bắt đầu triển khai**. Đối chiếu Worker, hai task lần lượt, Build Logs, source nhiều file, branch, SHA và diff. Kiểm tra phiên bản cũ vẫn xem được. Kiểm tra dự án khác không đọc được checkpoint hoặc điều khiển phiên này.
+3. Mở **Product Preview → Chạy preview**. Dùng **Gửi ảnh vào ứng dụng** với PNG/JPEG tối đa 320 KiB, 2048 × 2048 px. Thử click thanh trượt, Before/After, xuất và mở lại PNG. Thử Desktop 1440×960, Tablet 834×1112, Điện thoại 390×844 và kiểm tra Runtime Logs. Nút Làm mới lấy khung hình mới. Dừng preview.
+4. Gửi phản hồi kèm ảnh qua **Yêu cầu chỉnh sửa**. Yêu cầu bổ sung nút đặt lại, kiểm tra chức năng cũ, diff và phiên bản mới. Chọn bản cũ trong **Git → Khôi phục thành phiên bản mới**. Xác nhận SHA mới, nội dung đã khôi phục, quyết định cũ được giữ, chỉ bản hiện hành được duyệt để chuyển QA.
+5. Tạo dự án Go với yêu cầu sau và đi qua cùng các cổng duyệt.
+
+   > Viết API Go 1.25 + SQLite, dùng github.com/mattn/go-sqlite3 v1.14.32, tạo bảng notes bằng migration, test insert/select và phục vụ GET /api/health ở 127.0.0.1:8090 trả JSON số ghi chú. Lưu DB ở /tmp. Thêm frontend gọi /api/health và hiển thị kết quả.
+
+6. Với **Existing Project**, nhập một commit công khai đã được Owner cho phép trong Workspace. Đối chiếu SHA nguồn, sửa một file, kiểm tra diff so với lần nhập. Thử một project mới tương tự. Không nhập dự án có bí mật.
+7. Khi restart riêng app giữa lượt Codex, đối chiếu cùng job trong journal và lịch sử. Nếu gặp `usage_limited` thật, làm theo [runbook quota](ACCOUNT_RECOVERY_VPS.md), xác nhận cùng task, account, nguồn, ảnh, chỉ một bản mới khi kết thúc. Ghi PENDING nếu chưa gặp quota thật. Thử một test lỗi có chủ ý trong dự án thử, kiểm tra không có artifact mới để duyệt, sau đó dùng **Chạy lại** để Developer nhận chẩn đoán và source lỗi.
+
+## Đo trên VPS
+
+Từ máy giám sát, lấy mẫu trước, trong và sau build/preview. Chạy lại theo từng giai đoạn và ghi job ID, SHA, thời gian, RAM available, swap, CPU idle và memory peak. RSS app tính bằng KiB. Peak của unit tính từ khi khởi động.
+
+```bash
+ssh xom-agent-monitor 'date -Is; nproc; free -m; ps -C xom-agent -o comm,rss,pcpu; systemctl show xom-agent-worker@01.service -p MemoryCurrent -p MemoryPeak -p CPUUsageNSec; vmstat 2 11'
+```
+
+Ở terminal có Docker trên VPS, chạy lệnh sau khi container đang thực thi để ghi riêng tải runner. Ghi PASS/FAIL/PENDING vào PROGRESS theo nguồn bằng chứng và chỉ chia sẻ metadata.
+
+```bash
+docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}} {{.PIDs}}' xom-project-active
+sudo journalctl -u xom-agent-worker@01.service --since '1 hour ago' --no-pager | grep -F 'worker audit' | tail -n 40
+```

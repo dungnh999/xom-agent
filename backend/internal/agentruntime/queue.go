@@ -48,6 +48,14 @@ func (s *Service) step(ctx context.Context) error {
 		input.Action, input.Instruction, input.Prompt, input.Timeout = "start", task.instruction, task.Prompt, task.timeout
 		if task.workflowStep >= developerStep {
 			input.Action = "develop"
+			input.Source, err = developerSource(ctx, s.db, task)
+			if err != nil {
+				return err
+			}
+			input.References, err = s.developerReferences(ctx, task.ID)
+			if err != nil {
+				return err
+			}
 		}
 		if task.revision {
 			input.Action = "revise"
@@ -107,6 +115,13 @@ func (s *Service) step(ctx context.Context) error {
 }
 
 func (s *Service) claim(ctx context.Context) (Task, error) {
+	if !s.player.TryLock() {
+		return Task{}, errMissing
+	}
+	defer s.player.Unlock()
+	if s.player.conn != nil {
+		return Task{}, errMissing
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Task{}, err
@@ -179,6 +194,29 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 			output = normalized
 		}
 	}
+	if task.State == "cancelling" && task.workflowStep >= developerStep && state == "passed" {
+		state, code, output = "cancelled", "cancel_requested", ""
+	}
+	var build runnerResult
+	var failedSource string
+	if state == "passed" && task.workflowStep >= developerStep {
+		files, parseErr := workspace.Parse(output)
+		if parseErr == nil {
+			result, buildErr := s.buildProject(ctx, files)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if buildErr != nil || !result.OK {
+				failedSource = output
+				state, code, output = "failed", "project_build_failed", result.Log
+				if buildErr != nil {
+					code, output = "runner_unavailable", "Không kết nối được môi trường build hoặc quá thời hạn."
+				}
+			} else {
+				build = result
+			}
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -194,10 +232,10 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 		}
 		if _, err := workspace.Parse(output); err != nil {
 			state, code, output = "failed", "invalid_static_source", ""
-		} else if err := s.saveCheckpoint(ctx, tx, task, output, now); err != nil {
+		} else if err := s.saveCheckpoint(ctx, tx, task, output, now, build, ""); err != nil {
 			state, code, output = "failed", "static_build_failed", ""
 		} else {
-			output = workspace.BuildReport
+			output = build.Log
 		}
 	}
 	result, err := tx.ExecContext(ctx, `
@@ -209,6 +247,11 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 	n, err := result.RowsAffected()
 	if err != nil || n == 0 {
 		return err
+	}
+	if failedSource != "" {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO workspace_attempt VALUES (?,?,?,?,?)", task.runID, task.ID, failedSource, output, now); err != nil {
+			return err
+		}
 	}
 	if err := record(ctx, tx, task.ID, state, code, now); err != nil {
 		return err

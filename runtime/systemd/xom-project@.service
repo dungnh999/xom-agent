@@ -1,0 +1,13 @@
+[Unit]
+Description=Disposable project sandbox
+After=docker.service
+Requires=docker.service
+[Service]
+ExecStart=/usr/bin/flock -w 8 -F /run/xom-agent/jobs.lock /bin/sh /usr/local/libexec/xom-agent/run-project.sh
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=315
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict

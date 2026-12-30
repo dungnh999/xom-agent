@@ -101,3 +101,9 @@
 @media (max-width: 850px) {
     .mockup-comparison { grid-template-columns: minmax(0, 1fr); }
 }
+.preview-shell:has(.remote-frame) { display: flex; justify-content: center; align-items: flex-start; min-height: 0; }
+.remote-frame { display: block; width: 100%; height: auto; cursor: pointer; }
+.remote-frame[data-device="tablet"] { max-width: 834px; }
+.remote-frame[data-device="mobile"] { max-width: 390px; }
+.tree button { overflow-wrap: anywhere; white-space: normal; }
+.field input[type="file"] { min-width: 0; max-width: 100%; }

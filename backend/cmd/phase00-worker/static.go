@@ -47,7 +47,8 @@ func (w *worker) buildStatic(ctx context.Context, id, dir, message string) (stri
 	}
 	for name := range bundle {
 		data, err := os.ReadFile(filepath.Join(source, name))
-		if err != nil || string(data) != bundle[name] {
+		expected, decodeErr := workspace.FileBytes(name, bundle[name])
+		if err != nil || decodeErr != nil || string(data) != string(expected) {
 			return "static_build_failed", true, ""
 		}
 	}

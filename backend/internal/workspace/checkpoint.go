@@ -22,7 +22,7 @@ type Checkpoint struct {
 
 // Save stores a build in its own immutable directory and creates a local Git object.
 // SQLite owns the visible history even if a filesystem write precedes a failed transaction.
-func Save(ctx context.Context, root, project, runID, parent, brief, raw string, createdAt int64) (Checkpoint, error) {
+func Save(ctx context.Context, root, project, runID, parent, brief, raw string, createdAt int64, log string) (Checkpoint, error) {
 	if root == "" || !idPattern.MatchString(project) || !idPattern.MatchString(runID) ||
 		(parent != "" && !commitPattern.MatchString(parent)) {
 		return Checkpoint{}, fmt.Errorf("invalid checkpoint scope")
@@ -68,7 +68,10 @@ func Save(ctx context.Context, root, project, runID, parent, brief, raw string, 
 			gitArgs = append(gitArgs, "--work-tree="+tmp)
 		}
 		cmd := exec.CommandContext(ctx, "/usr/bin/git", append(gitArgs, args...)...)
-		cmd.Dir = tmp
+		cmd.Dir = base
+		if args[0] == "add" {
+			cmd.Dir = tmp
+		}
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + base, "GIT_INDEX_FILE=" + index,
 			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 			"GIT_AUTHOR_NAME=xom Agent", "GIT_AUTHOR_EMAIL=workspace@xom.invalid",
@@ -83,14 +86,14 @@ func Save(ctx context.Context, root, project, runID, parent, brief, raw string, 
 	if _, err := run("read-tree", "--empty"); err != nil {
 		return Checkpoint{}, err
 	}
-	if _, err := run("add", "--", "."); err != nil {
+	if _, err := run("add", "-f", "--", "."); err != nil {
 		return Checkpoint{}, err
 	}
 	tree, err := run("write-tree")
 	if err != nil {
 		return Checkpoint{}, err
 	}
-	args := []string{"commit-tree", strings.TrimSpace(tree), "-m", "Static build " + runID}
+	args := []string{"commit-tree", strings.TrimSpace(tree), "-m", "Project checkpoint " + runID}
 	if parent != "" {
 		args = append(args, "-p", parent)
 	}
@@ -103,8 +106,9 @@ func Save(ctx context.Context, root, project, runID, parent, brief, raw string, 
 	if err != nil {
 		return Checkpoint{}, err
 	}
-	if _, err := run("update-ref", "refs/xom-agent/"+runID, commit); err != nil {
-		return Checkpoint{}, err
+
+	if len(diff) > 256<<10 {
+		diff = string([]rune(diff[:256<<10])) + "\n… diff giới hạn 256 KiB"
 	}
 	if _, err := os.Stat(filepath.Join(base, "source", runID)); os.IsNotExist(err) {
 		if err := os.Rename(tmp, filepath.Join(base, "source", runID)); err != nil {
@@ -114,12 +118,15 @@ func Save(ctx context.Context, root, project, runID, parent, brief, raw string, 
 		return Checkpoint{}, err
 	}
 	for _, item := range []struct{ folder, suffix, data string }{
-		{"docs", ".md", brief}, {"artifacts", ".json", raw}, {"logs", ".txt", BuildReport},
+		{"docs", ".md", brief}, {"artifacts", ".json", raw}, {"logs", ".txt", log},
 		{"previews", ".html", Preview(bundle)},
 	} {
 		if err := os.WriteFile(filepath.Join(base, item.folder, runID+item.suffix), []byte(item.data), 0600); err != nil {
 			return Checkpoint{}, err
 		}
+	}
+	if _, err := run("update-ref", "refs/heads/workspace/"+runID, commit); err != nil {
+		return Checkpoint{}, err
 	}
 	return Checkpoint{Commit: commit, Diff: diff}, nil
 }

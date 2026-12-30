@@ -21,6 +21,7 @@ SystemCallArchitectures=native
 LimitCORE=0
 Delegate=pids
 DelegateSubgroup=supervisor
+CPUQuota=150%
 MemoryMax=2G
 TasksMax=128
 KillMode=control-group

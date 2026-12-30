@@ -2,6 +2,8 @@
 
 ## Cập nhật app và Worker
 
+Từ migration v11, dùng [runbook Developer Workspace Advanced](DEVELOPER_WORKSPACE_VPS.md) để cài cả runner. Lệnh cũ bên dưới gọi cùng script cập nhật.
+
 Dùng cho VPS Ubuntu 24.04 amd64 đã chạy MVP tại `/opt/xom-agent`. Trong Live Logs và Task Board, chờ hết task đang chạy và hàng đợi trống. Kiểm tra dung lượng cho bản sao toàn bộ volume app. Dùng tài khoản triển khai có Docker, Git và sudo.
 
 ```bash
@@ -25,9 +27,9 @@ Tên Compose project mặc định là `xom-agent-phase00`. Nếu khác, đặt 
 )
 ```
 
-[Script cập nhật](../scripts/deploy-designer-revision-vps.sh) kiểm tra cả hai cấu hình Compose và container cũ, build app rồi dừng app để sao lưu `/data` vào `$HOME/xom-agent-pre-v10.XXXXXXXX/data.tar`. Giữ bản sao riêng tư tại VPS vì có dữ liệu Owner, ảnh và workspace. Script dừng socket trước service, chạy `scripts/setup-vps.sh` để build và cài binary native amd64, sau đó kiểm tra sandbox 01 và 02 tuần tự. Worker 02 vẫn theo cấu hình tài khoản của Owner. App mở lại volume cũ, tự nâng SQLite lên v10 và giữ các quyết định duyệt trước đó.
+[Script cập nhật](../scripts/deploy-designer-revision-vps.sh) kiểm tra cả hai cấu hình Compose và container cũ, build app rồi dừng app để sao lưu `/data` vào `$HOME/xom-agent-pre-v11.XXXXXXXX/data.tar`. Giữ bản sao riêng tư tại VPS vì có dữ liệu Owner, ảnh và workspace. Script dừng socket trước service, chạy `scripts/setup-vps.sh` để build và cài binary native amd64, sau đó kiểm tra sandbox 01 và 02 tuần tự. Worker 02 vẫn theo cấu hình tài khoản của Owner. App mở lại volume cũ, tự nâng SQLite lên v11 và giữ các quyết định duyệt trước đó.
 
-Cần hai kết quả sandbox `passed/ok` và health `{"sqlite":"available"}`. Nếu sandbox lỗi, script dừng trước khi bật app. Ghi account, job ID, code và thời điểm. Xử lý theo [Phase 00](PHASE_00_VPS.md) và chạy lại khối cập nhật. Nếu health lỗi, kiểm tra log app, project và volume trước khi tiếp tục. Khi cần quay về v9, dùng app và Worker cùng bản cũ với bản sao dữ liệu trước nâng cấp trong volume phục hồi riêng. Giữ volume hiện hành để đối soát các thay đổi sau nâng cấp.
+Cần hai kết quả sandbox `passed/ok` và health `{"sqlite":"available"}`. Nếu sandbox lỗi, script dừng trước khi bật app. Ghi account, job ID, code và thời điểm. Xử lý theo [Phase 00](PHASE_00_VPS.md) và chạy lại khối cập nhật. Nếu health lỗi, kiểm tra log app, project và volume trước khi tiếp tục. Khi cần quay về bản trước, dùng app và Worker cùng bản cũ với bản sao dữ liệu trước nâng cấp trong volume phục hồi riêng. Giữ volume hiện hành để đối soát các thay đổi sau nâng cấp.
 
 ## Nghiệm thu bằng Codex thật
 

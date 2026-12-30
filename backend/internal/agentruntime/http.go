@@ -60,14 +60,39 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 			respond(w, http.StatusNoContent, nil, s.startDeveloper(r.Context(), r.PathValue("projectID"), input.Version))
 		}
 	})))
-	mux.Handle("POST "+developerPath+"/review", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST "+developerPath+"/import", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		var input importRequest
+		if decode(w, r, &input) {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
+			respond(w, http.StatusNoContent, nil, s.importGitHub(r.Context(), r.PathValue("projectID"), input))
+		}
+	})))
+	mux.Handle("POST "+developerPath+"/rollback", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			Version  string `json:"version"`
-			Decision string `json:"decision"`
-			Feedback string `json:"feedback"`
+			Current string `json:"current"`
+			Version string `json:"version"`
 		}
 		if decode(w, r, &input) {
-			respond(w, http.StatusNoContent, nil, s.reviewDeveloper(r.Context(), r.PathValue("projectID"), input.Version, input.Decision, input.Feedback))
+			respond(w, http.StatusNoContent, nil, s.rollback(r.Context(), r.PathValue("projectID"), input.Current, input.Version))
+		}
+	})))
+	mux.Handle("POST "+developerPath+"/preview", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		var input previewEvent
+		if decodeLimited(w, r, &input, workerrpc.MaxReferenceRequestBytes) {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(120 * time.Second))
+			result, err := s.preview(r.Context(), r.PathValue("projectID"), input)
+			respond(w, http.StatusOK, result, err)
+		}
+	})))
+	mux.Handle("POST "+developerPath+"/review", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Version    string                     `json:"version"`
+			Decision   string                     `json:"decision"`
+			Feedback   string                     `json:"feedback"`
+			References []workerrpc.ReferenceImage `json:"references"`
+		}
+		if decodeLimited(w, r, &input, workerrpc.MaxReferenceRequestBytes) {
+			respond(w, http.StatusNoContent, nil, s.reviewDeveloper(r.Context(), r.PathValue("projectID"), input.Version, input.Decision, input.Feedback, input.References...))
 		}
 	})))
 	mux.HandleFunc("GET "+workflowPath, owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {

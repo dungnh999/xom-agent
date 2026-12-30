@@ -1,0 +1,11 @@
+[Unit]
+Description=xom disposable project sandbox
+[Socket]
+ListenStream=/run/xom-agent/rpc/project.sock
+SocketMode=0660
+SocketGroup=xom-agent-rpc
+RemoveOnStop=yes
+Accept=yes
+MaxConnections=1
+[Install]
+WantedBy=sockets.target

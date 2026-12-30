@@ -32,3 +32,37 @@ func TestStaticWriterAndPreviewBoundary(t *testing.T) {
 		t.Fatalf("preview retained executable or remote markup: %s", view)
 	}
 }
+
+func TestProjectFilesAndBudgets(t *testing.T) {
+	for _, name := range []string{"../escape", "src/../x", "/etc/hosts", ".git/config", ".env", "a/.git/hooks/commit", "C:\\file", "src//x", "dist/app.js", "node_modules/pkg/main.js"} {
+		if ValidPath(name) {
+			t.Fatalf("unsafe name accepted: %s", name)
+		}
+	}
+	for _, raw := range []string{`{"file":"hello","file/x":"bad"}`, `{"icon.png":"not encoded"}`, `{"bad.txt":"\u0000"}`} {
+		if _, err := Parse(raw); err == nil {
+			t.Fatal("invalid source accepted")
+		}
+	}
+	source := strings.Repeat("x", 45<<10)
+	files, err := Parse(`{"frontend/src/main.tsx":"` + source + `","assets/sample.png":"base64:AQID","backend/migrations/01.sql":"select 1;"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := files.WriteNew(root); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dest, "assets", "sample.png"))
+	if err != nil || string(data) != "\x01\x02\x03" {
+		t.Fatal("asset corrupted")
+	}
+	if _, err := Parse(`{"src/a":"` + strings.Repeat("x", MaxFile+1) + `"}`); err == nil {
+		t.Fatal("oversized file")
+	}
+}

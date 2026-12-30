@@ -38,6 +38,8 @@ type caller interface {
 
 type Service struct {
 	WorkspaceRoot string
+	ProjectSocket string
+	player        previewSession
 	db            *sql.DB
 	workers       map[string]caller
 	wake          chan struct{}
@@ -109,7 +111,7 @@ func New(ctx context.Context, db *sql.DB, first caller, second ...caller) (*Serv
 	if len(second) > 0 {
 		workers["02"] = second[0]
 	}
-	return &Service{db: db, workers: workers, wake: make(chan struct{}, 1)}, nil
+	return &Service{ProjectSocket: ProjectSocket, db: db, workers: workers, wake: make(chan struct{}, 1)}, nil
 }
 
 func (s *Service) agents(ctx context.Context) ([]Agent, error) {
