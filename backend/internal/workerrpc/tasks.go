@@ -19,7 +19,7 @@ import (
 
 const Endpoint = "/v1/runtime"
 const ResultLimit = 32 << 10
-const MaxTaskTimeoutSeconds = 300
+const MaxTaskTimeoutSeconds = 1800
 const MaxRevisionPrompt = 64 << 10
 const MaxDeveloperPrompt = 240 << 10
 
@@ -81,6 +81,8 @@ func (r Request) Valid() bool {
 }
 
 type Result struct {
+	StartedMS       int64          `json:"startedMs,omitempty"`
+	DurationMS      int64          `json:"durationMs,omitempty"`
 	ID              string         `json:"id,omitempty"`
 	State           string         `json:"state,omitempty"`
 	Code            string         `json:"code,omitempty"`

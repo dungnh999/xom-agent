@@ -26,11 +26,12 @@ type Request struct {
 }
 
 type Result struct {
-	ID         string `json:"id,omitempty"`
-	Action     string `json:"action,omitempty"`
-	State      string `json:"state,omitempty"`
-	Code       string `json:"code,omitempty"`
-	DurationMS int64  `json:"duration_ms,omitempty"`
+	ID             string `json:"id,omitempty"`
+	Action         string `json:"action,omitempty"`
+	State          string `json:"state,omitempty"`
+	Code           string `json:"code,omitempty"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+	DurationMS     int64  `json:"duration_ms,omitempty"`
 }
 
 func (r Request) Valid() bool {

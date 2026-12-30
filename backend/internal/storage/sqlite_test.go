@@ -125,3 +125,38 @@ func TestProjectTaskMigrationPreservesExistingTask(t *testing.T) {
 		t.Fatal("foreign key accepted a missing project")
 	}
 }
+
+func TestV12TimeoutMigration(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "v11.sqlite")+"?_foreign_keys=on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, name := range versions[:11] {
+		script, err := migrations.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec(string(script)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = db.Exec(`PRAGMA user_version=11;
+ INSERT INTO runtime_agent(id,name,instruction,enabled,timeout) VALUES
+ ('research','Research','investigate',1,120),('designer','Designer','design',1,80);
+ INSERT INTO runtime_task(id,run_id,agent_id,title,prompt,instruction,timeout,state,created_at,updated_at)
+ VALUES ('task','run','research','Title','Prompt','Instruction',120,'running',1,2);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var current, next, designer, mockup int
+	err = db.QueryRow(`SELECT t.timeout,r.timeout,d.timeout,d.mockup_timeout FROM runtime_task t
+ JOIN runtime_agent r ON r.id=t.agent_id JOIN runtime_agent d ON d.id='designer' WHERE t.run_id='run'`).Scan(&current, &next, &designer, &mockup)
+	if err != nil || current != 120 || next != 300 || designer != 80 || mockup != 80 {
+		t.Fatal(err, current, next, designer, mockup)
+	}
+}

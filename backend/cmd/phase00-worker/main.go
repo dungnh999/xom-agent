@@ -339,7 +339,7 @@ func writeResult(w http.ResponseWriter, status int, result phase00.Result) {
 
 func (w *worker) audit(event string, job phase00.Result) {
 	slog.Info("worker audit", "event", event, "account", w.account, "job", job.ID, "action", job.Action,
-		"state", job.State, "code", job.Code, "duration_ms", job.DurationMS)
+		"state", job.State, "code", job.Code, "duration_ms", job.DurationMS, "timeout_seconds", job.TimeoutSeconds)
 }
 
 func delegatedCgroup(account string) (string, error) {

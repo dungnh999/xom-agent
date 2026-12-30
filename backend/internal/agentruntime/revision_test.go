@@ -70,8 +70,12 @@ func TestDesignerRevisionQuotaAndDeveloperHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mockup := 645
+	if err := s.changeAgent(ctx, "designer", "Design", true, 350, &mockup); err != nil {
+		t.Fatal(err)
+	}
 	task = stepTest(t, s, task, "running")
-	if worker.lastStart.Action != "revise" || !worker.lastStart.Valid() ||
+	if worker.lastStart.Timeout != mockup || worker.lastStart.Action != "revise" || !worker.lastStart.Valid() ||
 		!strings.Contains(worker.lastStart.Prompt, original) || !strings.Contains(worker.lastStart.Prompt, input.Feedback) ||
 		len(worker.lastStart.References) != 1 || !bytes.Equal(worker.lastStart.References[0].Data, encoded.Bytes()) {
 		t.Fatal("missing original mockup, feedback or reference image")

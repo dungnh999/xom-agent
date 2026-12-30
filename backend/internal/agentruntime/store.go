@@ -17,11 +17,12 @@ import (
 //go:embed agents/*.md
 var templates embed.FS
 
-const defaultTaskTimeoutSeconds = 120
-
-var roles = []struct{ id, name string }{
-	{"leader", "Leader"}, {"research", "Research"}, {"designer", "Designer"},
-	{"developer", "Developer"}, {"qa", "QA & Security"}, {"growth", "Growth"},
+var roles = []struct {
+	id, name string
+	seconds  int
+}{
+	{"leader", "Leader", 300}, {"research", "Research", 300}, {"designer", "Designer", 600},
+	{"developer", "Developer", 900}, {"qa", "QA & Security", 600}, {"growth", "Growth", 120},
 }
 
 var (
@@ -46,12 +47,13 @@ type Service struct {
 }
 
 type Agent struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Instruction string `json:"instruction"`
-	Enabled     bool   `json:"enabled"`
-	Timeout     int    `json:"timeout"`
-	AccountID   string `json:"accountId"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Instruction   string `json:"instruction"`
+	Enabled       bool   `json:"enabled"`
+	Timeout       int    `json:"timeout"`
+	MockupTimeout int    `json:"mockupTimeout"`
+	AccountID     string `json:"accountId"`
 }
 
 type Summary struct {
@@ -68,12 +70,16 @@ type Summary struct {
 }
 
 type Task struct {
+	WorkerJob string `json:"workerJob"`
 	Summary
 	Prompt       string `json:"prompt"`
 	Output       string `json:"output"`
 	runID        string
 	instruction  string
-	timeout      int
+	Timeout      int   `json:"timeout"`
+	StartedMS    int64 `json:"startedMs"`
+	DurationMS   int64 `json:"durationMs"`
+	ServerMS     int64 `json:"serverMs"`
 	workflowStep int
 	revision     bool
 }
@@ -100,7 +106,7 @@ func New(ctx context.Context, db *sql.DB, first caller, second ...caller) (*Serv
 			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO runtime_agent (id,name,instruction,enabled,timeout) VALUES (?, ?, ?, 1, ?) ON CONFLICT(id) DO NOTHING`,
-			role.id, role.name, strings.TrimSpace(string(instruction)), defaultTaskTimeoutSeconds); err != nil {
+			role.id, role.name, strings.TrimSpace(string(instruction)), role.seconds); err != nil {
 			return nil, err
 		}
 	}
@@ -115,7 +121,7 @@ func New(ctx context.Context, db *sql.DB, first caller, second ...caller) (*Serv
 }
 
 func (s *Service) agents(ctx context.Context) ([]Agent, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, name, instruction, enabled, timeout, account_id FROM runtime_agent ORDER BY rowid")
+	rows, err := s.db.QueryContext(ctx, "SELECT id, name, instruction, enabled, timeout, mockup_timeout, account_id FROM runtime_agent ORDER BY rowid")
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +129,7 @@ func (s *Service) agents(ctx context.Context) ([]Agent, error) {
 	list := make([]Agent, 0, len(roles))
 	for rows.Next() {
 		var a Agent
-		if err := rows.Scan(&a.ID, &a.Name, &a.Instruction, &a.Enabled, &a.Timeout, &a.AccountID); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Instruction, &a.Enabled, &a.Timeout, &a.MockupTimeout, &a.AccountID); err != nil {
 			return nil, err
 		}
 		list = append(list, a)
@@ -131,13 +137,13 @@ func (s *Service) agents(ctx context.Context) ([]Agent, error) {
 	return list, rows.Err()
 }
 
-func (s *Service) changeAgent(ctx context.Context, id, instruction string, enabled bool, timeout int) error {
+func (s *Service) changeAgent(ctx context.Context, id, instruction string, enabled bool, timeout int, mockup *int) error {
 	instruction = strings.TrimSpace(instruction)
-	if !workerrpc.ValidText(instruction, 4096) || timeout < 15 || timeout > defaultTaskTimeoutSeconds {
+	if !workerrpc.ValidText(instruction, 4096) || timeout < 15 || timeout > workerrpc.MaxTaskTimeoutSeconds || (mockup != nil && (id != "designer" || *mockup < 15 || *mockup > workerrpc.MaxTaskTimeoutSeconds)) {
 		return errInvalid
 	}
-	result, err := s.db.ExecContext(ctx, "UPDATE runtime_agent SET instruction=?, enabled=?, timeout=? WHERE id=?",
-		instruction, enabled, timeout, id)
+	result, err := s.db.ExecContext(ctx, "UPDATE runtime_agent SET instruction=?, enabled=?, timeout=?,mockup_timeout=COALESCE(?,mockup_timeout) WHERE id=?",
+		instruction, enabled, timeout, mockup, id)
 	if err != nil {
 		return err
 	}
@@ -201,12 +207,19 @@ func summaryFields(t *Summary) []any {
 	return []any{&t.ID, &t.AgentID, &t.Title, &t.State, &t.Code, &t.Attempt, &t.CreatedAt, &t.UpdatedAt, &t.ProjectID, &t.AccountID}
 }
 
-const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, timeout, COALESCE(workflow_step, 0), EXISTS(SELECT 1 FROM design_revision WHERE task_id=runtime_task.id) FROM runtime_task "
+// Resolve queued tasks (including retries) against current settings. Claim freezes the value.
+const taskBudget = `CASE WHEN state='queued' THEN (
+ SELECT CASE WHEN runtime_task.workflow_step=5 OR EXISTS(SELECT 1 FROM design_revision WHERE task_id=runtime_task.id)
+ THEN a.mockup_timeout ELSE a.timeout END FROM runtime_agent a WHERE a.id=runtime_task.agent_id
+) ELSE timeout END`
+const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, " + taskBudget + ", started_ms,duration_ms, COALESCE(workflow_step, 0), EXISTS(SELECT 1 FROM design_revision WHERE task_id=runtime_task.id) FROM runtime_task "
 
 func scanTask(row *sql.Row) (Task, error) {
 	var t Task
-	args := append(summaryFields(&t.Summary), &t.Prompt, &t.Output, &t.runID, &t.instruction, &t.timeout, &t.workflowStep, &t.revision)
+	t.ServerMS = time.Now().UnixMilli()
+	args := append(summaryFields(&t.Summary), &t.Prompt, &t.Output, &t.runID, &t.instruction, &t.Timeout, &t.StartedMS, &t.DurationMS, &t.workflowStep, &t.revision)
 	err := row.Scan(args...)
+	t.WorkerJob = t.runID
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errMissing
 	}

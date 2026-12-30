@@ -6,9 +6,9 @@ import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { titles } from './routes';
 import { projectLink, projectTasksLink, useHashID } from './route-state';
 
-type Agent = { id: string; name: string; instruction: string; enabled: boolean; timeout: number; accountId: string };
+type Agent = { id: string; name: string; instruction: string; enabled: boolean; timeout: number; mockupTimeout: number; accountId: string };
 type TaskSummary = { id: string; projectId?: string; agentId: string; accountId: string; title: string; state: string; code: string; attempt: number };
-type Task = TaskSummary & { prompt: string; output: string };
+type Task = TaskSummary & { prompt: string; output: string; timeout: number; startedMs: number; durationMs: number; serverMs: number; workerJob: string };
 type Event = { id: number; taskId: string; accountId: string; subject?: string; state: string; code: string; occurredAt: number };
 type Account = {
   id: string; enabled: boolean; status: string; checkedAt?: number; sandboxReady?: boolean;
@@ -230,6 +230,33 @@ export function TaskDetail() {
     : <><PageHeader title={titles['task-detail']} description="Chọn nhiệm vụ trong Task Board." /><RouteButton to="tasks">Task Board</RouteButton></>;
 }
 
+function duration(seconds: number) {
+  return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+}
+
+function TaskClock({ task }: { task: Task }) {
+  const live = task.startedMs > 0 && ['running', 'cancelling'].includes(task.state);
+  const [now, setNow] = useState(task.serverMs);
+  useEffect(() => {
+    if (!live) return;
+    const received = performance.now();
+    setNow(task.serverMs);
+    const tick = window.setInterval(() => setNow(task.serverMs + performance.now() - received), 1000);
+    return () => window.clearInterval(tick);
+  }, [live, task.serverMs]);
+  const elapsed = live ? Math.max(0, now - task.startedMs) : task.durationMs;
+  const deadline = task.startedMs + task.timeout * 1000;
+  return <div className="stack tabular-nums">
+    <span>Giới hạn Worker {duration(task.timeout)} (phút:giây)</span>
+    {task.startedMs > 0 && <>
+      <span>Đã chạy {live || elapsed > 0 ? duration(Math.floor(elapsed / 1000)) : '—'}</span>
+      <span>Thời hạn <time dateTime={new Date(deadline).toISOString()}>{new Date(deadline).toLocaleString('vi-VN')}</time></span>
+      {live && now >= deadline && <small>Đang chờ kết quả Worker hoặc bước build riêng.</small>}
+    </>}
+    {task.state !== 'queued' && <small className="break-all">Job ID {task.workerJob}</small>}
+  </div>;
+}
+
 function SelectedTask({ id }: { id: string }) {
   const query = useQuery<Task>(`tasks/${encodeURIComponent(id)}`, true, 10_000);
   const [pending, setPending] = useState(false);
@@ -261,6 +288,7 @@ function SelectedTask({ id }: { id: string }) {
         <Panel title="Thuộc tính">
           <div className="stack">
             <TaskBadge state={task.state} />
+            <TaskClock task={task} />
             {task.code && task.code !== 'ok' && <p>{describe(task.code)}</p>}
             <small>Agent {task.agentId} · Account {task.accountId} · Lượt {task.attempt}</small>
             <div className="actions">
@@ -296,6 +324,7 @@ export function Agents() {
             <div className="row between"><span className="avatar square"><Users className="icon" /></span>
               <span className={`badge ${agent.enabled ? 'green' : 'amber'}`}>{agent.enabled ? 'Đang bật' : 'Đã tắt'}</span></div>
             <h2>{agent.name}</h2><small>ChatGPT Account {agent.accountId}</small>
+            <small>Timeout {duration(agent.timeout)}{agent.id === 'designer' && ` · Mockup ${duration(agent.mockupTimeout)}`}</small>
             <a className="btn" href={`#agent-detail?id=${agent.id}`}>Cấu hình</a>
           </article>
         ))}</div>}
@@ -331,6 +360,7 @@ function AgentEditor({ agent }: { agent: Agent }) {
     setSaved(false);
     try {
       await mutate(`agents/${agent.id}`, {
+        mockupTimeout: agent.id === 'designer' ? Number(fields.get('mockupTimeout')) : undefined,
         instruction: fields.get('instruction'), timeout: Number(fields.get('timeout')), enabled: fields.has('enabled'),
       }, 'PUT');
       setSaved(true);
@@ -344,7 +374,10 @@ function AgentEditor({ agent }: { agent: Agent }) {
     <Panel title="Instruction Editor">
       <form className="form" onSubmit={save} onChange={() => setSaved(false)}>
         <label className="field"><span>Chỉ dẫn</span><textarea name="instruction" defaultValue={agent.instruction} required rows={8} maxLength={4096} /></label>
-        <label className="field"><span>Timeout (giây)</span><input name="timeout" type="number" defaultValue={agent.timeout} required min={15} max={120} /></label>
+        <label className="field"><span>Timeout (giây)</span><input name="timeout" type="number" defaultValue={agent.timeout} required min={15} max={1800} /></label>
+        {agent.id === 'designer' && <label className="field"><span>Timeout tạo và sửa mockup (giây)</span>
+          <input name="mockupTimeout" type="number" defaultValue={agent.mockupTimeout} required min={15} max={1800} /></label>}
+        <small>15–1.800 giây. Áp dụng khi Worker nhận lượt mới, kể cả task đang chờ và lượt chạy lại.</small>
         <label className="row"><input type="checkbox" name="enabled" defaultChecked={agent.enabled} /> Bật Agent</label>
         <Button variant="primary" type="submit" disabled={busy}>Lưu cấu hình</Button>
         {saved && <p role="status">Đã lưu cấu hình.</p>}

@@ -27,6 +27,7 @@ var versions = []string{
 	"migrations/009_developer_workspace.sql",
 	"migrations/010_design_revision.sql",
 	"migrations/011_advanced.sql",
+	"migrations/012_task_timeouts.sql",
 }
 
 func Open(ctx context.Context, path string) (*sql.DB, error) {

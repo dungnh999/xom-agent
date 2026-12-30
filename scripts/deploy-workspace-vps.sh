@@ -24,7 +24,7 @@ docker info --format '{{json .SecurityOptions}}' | grep -q 'apparmor'
 docker info --format '{{json .SecurityOptions}}' | grep -q 'seccomp'
 docker build --platform linux/amd64 -f runtime/project/Dockerfile -t xom-project:local .
 python3 scripts/tests/project-runner.py --preflight
-backup=$(mktemp -d "$HOME/xom-agent-pre-v11.XXXXXXXX")
+backup=$(mktemp -d "$HOME/xom-agent-pre-v12.XXXXXXXX")
 printf 'Backup: %s/data.tar\n' "$backup"
 dc stop app
 docker cp "$container:/data/." - > "$backup/data.tar"

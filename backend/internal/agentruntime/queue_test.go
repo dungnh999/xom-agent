@@ -154,10 +154,69 @@ func TestQuotaPausesQueueUntilOwnerRetry(t *testing.T) {
 	if retried.runID == first.runID || retried.Attempt != 2 {
 		t.Fatal("manual retry did not allocate a new run")
 	}
-	if err := s.changeAgent(ctx, "leader", "Updated instruction", false, 60); err != nil {
+	if err := s.changeAgent(ctx, "leader", "Updated instruction", false, 60, nil); err != nil {
 		t.Fatal(err)
 	}
 	worker.results[retried.runID] = workerrpc.Result{ID: retried.runID, State: "passed", Code: "ok"}
 	stepTest(t, s, first, "passed")
 	stepTest(t, s, second, "queued")
+}
+
+func TestResearchDeadlineFrozenPerRun(t *testing.T) {
+	ctx := context.Background()
+	w := &fakeNative{results: make(map[string]workerrpc.Result)}
+	path := filepath.Join(t.TempDir(), "timeout.sqlite")
+	s, closeDB := openRuntime(t, path, w)
+	defer func() { closeDB() }()
+	agents, err := s.agents(ctx)
+	if err != nil || len(agents) != 6 {
+		t.Fatal(err)
+	}
+	defaults := map[string]int{"leader": 300, "research": 300, "designer": 600, "developer": 900, "qa": 600, "growth": 120}
+	for _, a := range agents {
+		if a.Timeout != defaults[a.ID] || (a.ID == "designer" && a.MockupTimeout != 600) {
+			t.Fatal(a.ID, a.Timeout)
+		}
+	}
+	for _, v := range []int{14, 1801} {
+		if !errors.Is(s.changeAgent(ctx, "research", "research", true, v, nil), errInvalid) {
+			t.Fatal("invalid timeout accepted", v)
+		}
+	}
+	task, err := s.enqueue(ctx, "research", "Photos", "Evaluate editor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const start = 1700000000000
+	w.results[task.runID] = workerrpc.Result{ID: task.runID, State: "running", StartedMS: start}
+	task = stepTest(t, s, task, "running")
+	if task.Timeout != 300 || task.StartedMS != start || w.lastStart.Timeout != 300 {
+		t.Fatal("missing research deadline")
+	}
+	if err := s.changeAgent(ctx, "research", "Research", true, 720, nil); err != nil {
+		t.Fatal(err)
+	}
+	closeDB()
+	s, closeDB = openRuntime(t, path, w)
+	w.results[task.runID] = workerrpc.Result{ID: task.runID, State: "timed_out", Code: "deadline", StartedMS: start, DurationMS: 300031}
+	for i := 0; i < 5; i++ {
+		task = stepTest(t, s, task, "timed_out")
+	}
+	if task.DurationMS != 300031 || task.Timeout != 300 || task.Attempt != 1 || w.starts != 0 {
+		t.Fatal("lost timing or auto retry")
+	}
+	for attempt := 2; attempt <= 4; attempt++ {
+		if err := s.changeTask(ctx, task.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		task = stepTest(t, s, task, "running")
+		if task.Attempt != attempt || task.StartedMS != 0 || task.DurationMS != 0 || w.lastStart.Timeout != 720 || w.starts != attempt-1 {
+			t.Fatal("retry used stale timing")
+		}
+		w.results[task.runID] = workerrpc.Result{ID: task.runID, State: "timed_out", Code: "deadline"}
+		task = stepTest(t, s, task, "timed_out")
+	}
+	if !errors.Is(s.changeTask(ctx, task.ID, true), errState) {
+		t.Fatal("retry beyond cap")
+	}
 }

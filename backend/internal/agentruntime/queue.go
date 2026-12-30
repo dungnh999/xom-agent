@@ -45,7 +45,7 @@ func (s *Service) step(ctx context.Context) error {
 	input := workerrpc.Request{ID: task.runID}
 	switch task.State {
 	case "dispatching":
-		input.Action, input.Instruction, input.Prompt, input.Timeout = "start", task.instruction, task.Prompt, task.timeout
+		input.Action, input.Instruction, input.Prompt, input.Timeout = "start", task.instruction, task.Prompt, task.Timeout
 		if task.workflowStep >= developerStep {
 			input.Action = "develop"
 			input.Source, err = developerSource(ctx, s.db, task)
@@ -63,9 +63,6 @@ func (s *Service) step(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-		}
-		if (task.revision || task.workflowStep == planStep || task.workflowStep == mockupStep || input.Action == "develop") && input.Timeout == defaultTaskTimeoutSeconds {
-			input.Timeout = workerrpc.MaxTaskTimeoutSeconds
 		}
 	case "cancelling":
 		input.Action = "cancel"
@@ -91,6 +88,10 @@ func (s *Service) step(ctx context.Context) error {
 	}
 	if result.ID != task.runID {
 		return errors.New("worker returned a different task")
+	}
+	if result.StartedMS > 0 {
+		task.StartedMS = result.StartedMS
+		task.DurationMS = result.DurationMS
 	}
 	switch result.State {
 	case "running":
@@ -175,7 +176,7 @@ func (s *Service) claim(ctx context.Context) (Task, error) {
 		}
 	}
 	now := time.Now().Unix()
-	if _, err := tx.ExecContext(ctx, "UPDATE runtime_task SET state='dispatching', prompt=?, updated_at=? WHERE id=?", task.Prompt, now, task.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE runtime_task SET state='dispatching',timeout=?, prompt=?, updated_at=? WHERE id=?", task.Timeout, task.Prompt, now, task.ID); err != nil {
 		return Task{}, err
 	}
 	if err := record(ctx, tx, task.ID, "dispatching", "", now); err != nil {
@@ -239,8 +240,8 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 		}
 	}
 	result, err := tx.ExecContext(ctx, `
-		UPDATE runtime_task SET state=?,code=?,output=?,updated_at=? WHERE id=? AND state=? AND run_id=?
-	`, state, code, output, now, task.ID, task.State, task.runID)
+		UPDATE runtime_task SET state=?,code=?,output=?,updated_at=?,started_ms=?,duration_ms=? WHERE id=? AND state=? AND run_id=?
+	`, state, code, output, now, task.StartedMS, task.DurationMS, task.ID, task.State, task.runID)
 	if err != nil {
 		return err
 	}

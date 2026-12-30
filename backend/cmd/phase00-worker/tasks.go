@@ -144,14 +144,15 @@ func (w *worker) taskRequest(input workerrpc.Request) (workerrpc.Result, int) {
 	if lock == nil {
 		return fail(status, failure.Code)
 	}
-	record = workerrpc.Result{ID: input.ID, State: "running"}
+	start := time.Now()
+	record = workerrpc.Result{ID: input.ID, State: "running", StartedMS: start.UnixMilli()}
 	if err := w.writeTask(record); err != nil {
 		lock.Close()
 		return fail(http.StatusServiceUnavailable, "worker_storage_unavailable")
 	}
-	job := phase00.Result{ID: input.ID, Action: "task", State: record.State}
+	job := phase00.Result{ID: input.ID, Action: "task", State: record.State, TimeoutSeconds: input.Timeout}
 	ctx := w.activate(job)
-	go w.runTask(ctx, lock, job, input)
+	go w.runTask(ctx, lock, job, input, start)
 	return record, http.StatusAccepted
 }
 
@@ -199,9 +200,8 @@ func (w *worker) writeTask(record workerrpc.Result) error {
 	return d.Sync()
 }
 
-func (w *worker) runTask(ctx context.Context, lock *os.File, job phase00.Result, input workerrpc.Request) {
-	start := time.Now()
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(input.Timeout)*time.Second)
+func (w *worker) runTask(ctx context.Context, lock *os.File, job phase00.Result, input workerrpc.Request, start time.Time) {
+	ctx, cancel := context.WithDeadline(ctx, start.Add(time.Duration(input.Timeout)*time.Second))
 	defer cancel()
 	code, contained := w.execute(ctx, phase00.Result{ID: job.ID, Action: "check"})
 	w.mu.Lock()
@@ -213,7 +213,7 @@ func (w *worker) runTask(ctx context.Context, lock *os.File, job phase00.Result,
 	}
 	job.DurationMS = time.Since(start).Milliseconds()
 	job.State, job.Code = jobOutcome(ctx, code, contained)
-	record := workerrpc.Result{ID: job.ID, State: job.State, Code: job.Code}
+	record := workerrpc.Result{ID: job.ID, State: job.State, Code: job.Code, StartedMS: start.UnixMilli(), DurationMS: job.DurationMS}
 	if job.State == "passed" {
 		record.Output = output
 	}

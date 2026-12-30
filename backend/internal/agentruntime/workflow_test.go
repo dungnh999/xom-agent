@@ -53,10 +53,7 @@ func TestPlanningWorkflowRequiresReviewOfCurrentPlan(t *testing.T) {
 		t.Helper()
 		task := stepTest(t, s, taskAt(step), "running")
 		rpc := worker.lastStart
-		budget := defaultTaskTimeoutSeconds
-		if step == planStep {
-			budget = workerrpc.MaxTaskTimeoutSeconds
-		}
+		budget := []int{0, 300, 300, 300, 600}[step]
 		if !rpc.Valid() || rpc.ID != task.runID || rpc.Timeout != budget {
 			t.Fatalf("invalid worker request or timeout %d at step %d", rpc.Timeout, step)
 		}

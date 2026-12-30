@@ -62,7 +62,7 @@ func TestDeveloperWorkflow(t *testing.T) {
 			t.Fatal(err)
 		}
 		task = stepTest(t, s, task, "running")
-		if worker.lastStart.Action != "develop" || !worker.lastStart.Valid() {
+		if worker.lastStart.Timeout != 900 || worker.lastStart.Action != "develop" || !worker.lastStart.Valid() {
 			t.Fatal("invalid developer RPC")
 		}
 		worker.results[task.runID] = workerrpc.Result{ID: task.runID, State: "passed", Code: "ok", Output: raw}

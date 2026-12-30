@@ -29,16 +29,17 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 	})
 	write("PUT", "agents/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			Instruction string `json:"instruction"`
-			Enabled     *bool  `json:"enabled"`
-			Timeout     int    `json:"timeout"`
+			Instruction   string `json:"instruction"`
+			Enabled       *bool  `json:"enabled"`
+			Timeout       int    `json:"timeout"`
+			MockupTimeout *int   `json:"mockupTimeout"`
 		}
 		if decode(w, r, &input) {
 			if input.Enabled == nil {
 				respond(w, http.StatusBadRequest, nil, errInvalid)
 				return
 			}
-			err := s.changeAgent(r.Context(), r.PathValue("id"), input.Instruction, *input.Enabled, input.Timeout)
+			err := s.changeAgent(r.Context(), r.PathValue("id"), input.Instruction, *input.Enabled, input.Timeout, input.MockupTimeout)
 			respond(w, http.StatusNoContent, nil, err)
 		}
 	})

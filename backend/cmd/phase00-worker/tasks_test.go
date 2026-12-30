@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +17,7 @@ func TestRuntimeRejectsArbitraryInvocation(t *testing.T) {
 	for _, data := range []string{
 		`{"action":"shell","id":"` + durableTestID + `"}`,
 		`{"action":"start","id":"` + durableTestID + `","instruction":"role","prompt":"plan","timeout":30,"cwd":"/"}`,
-		`{"action":"start","id":"` + durableTestID + `","instruction":"role","prompt":"plan","timeout":301}`,
+		`{"action":"start","id":"` + durableTestID + `","instruction":"role","prompt":"plan","timeout":1801}`,
 		`{"action":"status","id":"../other"}`,
 	} {
 		req := httptest.NewRequest(http.MethodPost, workerrpc.Endpoint, strings.NewReader(data))
@@ -28,7 +29,7 @@ func TestRuntimeRejectsArbitraryInvocation(t *testing.T) {
 		}
 	}
 	req := httptest.NewRequest(http.MethodPost, workerrpc.Endpoint, strings.NewReader(
-		`{"action":"start","id":"`+durableTestID+`","instruction":"role","prompt":"plan","timeout":300}`))
+		`{"action":"start","id":"`+durableTestID+`","instruction":"role","prompt":"plan","timeout":1800}`))
 	req.Header.Set("Content-Type", "application/json")
 	resp := httptest.NewRecorder()
 	w.handle(resp, req)
@@ -67,5 +68,21 @@ func TestQuotaDetectionUsesErrorEvents(t *testing.T) {
 	}
 	if !limitedUsage([]byte(`{"type":"turn.failed","error":{"message":"You've hit your usage limit"}}`), nil) {
 		t.Fatal("quota failure was missed")
+	}
+}
+
+func TestDeadlineRequiresCleanup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	if state, code := jobOutcome(ctx, "ok", true); state != "timed_out" || code != "deadline" {
+		t.Fatal(state, code)
+	}
+	if state, code := jobOutcome(ctx, "ok", false); state != "failed" || code != "containment_failed" {
+		t.Fatal(state, code)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	cancel()
+	if state, code := jobOutcome(ctx, "ok", true); state != "cancelled" || code != "cancel_requested" {
+		t.Fatal(state, code)
 	}
 }
