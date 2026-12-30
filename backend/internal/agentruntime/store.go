@@ -17,6 +17,8 @@ import (
 //go:embed agents/*.md
 var templates embed.FS
 
+const defaultTaskTimeoutSeconds = 120
+
 var roles = []struct{ id, name string }{
 	{"leader", "Leader"}, {"research", "Research"}, {"designer", "Designer"},
 	{"developer", "Developer"}, {"qa", "QA & Security"}, {"growth", "Growth"},
@@ -89,8 +91,8 @@ func New(ctx context.Context, db *sql.DB, worker caller) (*Service, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO runtime_agent VALUES (?, ?, ?, 1, 120) ON CONFLICT(id) DO NOTHING`,
-			role.id, role.name, strings.TrimSpace(string(instruction))); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runtime_agent VALUES (?, ?, ?, 1, ?) ON CONFLICT(id) DO NOTHING`,
+			role.id, role.name, strings.TrimSpace(string(instruction)), defaultTaskTimeoutSeconds); err != nil {
 			return nil, err
 		}
 	}
@@ -119,7 +121,7 @@ func (s *Service) agents(ctx context.Context) ([]Agent, error) {
 
 func (s *Service) changeAgent(ctx context.Context, id, instruction string, enabled bool, timeout int) error {
 	instruction = strings.TrimSpace(instruction)
-	if !workerrpc.ValidText(instruction, 4096) || timeout < 15 || timeout > 120 {
+	if !workerrpc.ValidText(instruction, 4096) || timeout < 15 || timeout > defaultTaskTimeoutSeconds {
 		return errInvalid
 	}
 	result, err := s.db.ExecContext(ctx, "UPDATE runtime_agent SET instruction=?, enabled=?, timeout=? WHERE id=?",

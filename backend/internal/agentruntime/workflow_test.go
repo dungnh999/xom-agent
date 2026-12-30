@@ -52,9 +52,13 @@ func TestPlanningWorkflowRequiresReviewOfCurrentPlan(t *testing.T) {
 	finish := func(step int, output string) Task {
 		t.Helper()
 		task := stepTest(t, s, taskAt(step), "running")
-		rpc := workerrpc.Request{Action: "start", ID: task.runID, Prompt: task.Prompt, Instruction: task.instruction, Timeout: task.timeout}
-		if !rpc.Valid() {
-			t.Fatalf("invalid worker prompt at step %d", step)
+		rpc := worker.lastStart
+		budget := defaultTaskTimeoutSeconds
+		if step == planStep {
+			budget = workerrpc.MaxTaskTimeoutSeconds
+		}
+		if !rpc.Valid() || rpc.ID != task.runID || rpc.Timeout != budget {
+			t.Fatalf("invalid worker request or timeout %d at step %d", rpc.Timeout, step)
 		}
 		worker.results[task.runID] = workerrpc.Result{ID: task.runID, State: "passed", Code: "ok", Output: output}
 		return stepTest(t, s, task, "passed")
@@ -72,12 +76,23 @@ func TestPlanningWorkflowRequiresReviewOfCurrentPlan(t *testing.T) {
 	if !strings.Contains(research.Prompt, analysis.Output) {
 		t.Fatal("research did not receive the analysis")
 	}
-	plan := finish(3, "Kế hoạch đầu tiên")
+	expired := stepTest(t, s, taskAt(planStep), "running")
+	worker.results[expired.runID] = workerrpc.Result{ID: expired.runID, State: "timed_out", Code: "deadline"}
+	stepTest(t, s, expired, "timed_out")
+	stepTest(t, s, taskAt(designStep), "queued")
+	if err := s.changeTask(ctx, expired.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	plan := finish(planStep, "Kế hoạch đầu tiên")
+	if plan.ID != expired.ID || plan.runID == expired.runID || plan.Attempt != 2 ||
+		taskAt(1).Output != analysis.Output || taskAt(2).Output != research.Output {
+		t.Fatal("retry must preserve task identity and completed upstream results")
+	}
 	if !strings.Contains(plan.Prompt, research.Output) || !strings.Contains(plan.Prompt, analysis.Output) {
 		t.Fatal("PRD did not receive analysis and research")
 	}
 	stepTest(t, s, taskAt(designStep), "queued")
-	if worker.starts != 3 {
+	if worker.starts != 4 {
 		t.Fatal("design started before approval")
 	}
 

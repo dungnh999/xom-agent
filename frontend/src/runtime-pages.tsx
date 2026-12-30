@@ -27,6 +27,7 @@ const codeLabel: Record<string, string> = {
   cancel_requested: 'Owner yêu cầu hủy.',
   plan_revision_requested: 'Owner yêu cầu sửa kế hoạch.',
   worker_interrupted: 'Worker đã bị gián đoạn.',
+  worker_rejected_request: 'Worker từ chối yêu cầu. Kiểm tra phiên bản Worker trên VPS rồi chạy lại.',
   invalid_input: 'Kiểm tra lại dữ liệu đã nhập.',
   not_found: 'Không tìm thấy dữ liệu.',
   project_not_found: 'Không tìm thấy dự án.',

@@ -37,6 +37,33 @@ phase 01 wait "$job"
 
 Nếu sandbox FAIL, dừng trước khi tạo task. Worker sử dụng phiên ChatGPT 01 đã đăng nhập nếu còn hiệu lực.
 
+## Cập nhật app và Worker cho thời hạn PRD
+
+Lượt PRD dùng cấu hình Agent mặc định có thời hạn 300 giây. Cần cập nhật cả Worker 01 và app. Chạy khi Live Logs không có job đang chạy. Lệnh kiểm tra sandbox chạy qua container Compose dùng một lần trước khi bật lại app.
+
+```sh
+(
+  set -eu
+  cd /opt/xom-agent
+  git pull --ff-only
+  dc() {
+    docker compose -p xom-agent-phase00 --env-file /etc/xom-agent/compose.env \
+      -f compose.yaml -f compose.vps.yaml "$@"
+  }
+  dc build app
+  dc stop app
+  sudo systemctl stop xom-agent-worker@01.socket xom-agent-worker@01.service
+  sudo bash scripts/setup-vps.sh
+  phase() { dc run --rm --no-deps -T app phase00 "$@"; }
+  job=$(phase 01 sandbox | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  phase 01 wait "$job"
+  dc up --no-build -d app
+  curl --fail --retry 5 --retry-connrefused http://127.0.0.1:8080/api/health
+)
+```
+
+Sau khi health trả SQLite khả dụng, mở **Pipeline → Lập kế hoạch (PRD) → Chạy lại**. PRD chạy lại ngay trên task cũ, dùng dữ liệu Phân tích và Nghiên cứu đã lưu.
+
 ## Nghiệm thu
 
 1. Qua HTTPS, xác nhận Owner đăng nhập được, xem sáu vai trò và lưu lại một thay đổi instruction. Trong AI Accounts, bấm kiểm tra Account 01 và xác nhận trạng thái ChatGPT.

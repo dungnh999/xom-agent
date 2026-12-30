@@ -14,12 +14,14 @@ type fakeNative struct {
 	results   map[string]workerrpc.Result
 	starts    int
 	dropStart bool
+	lastStart workerrpc.Request
 }
 
 func (w *fakeNative) Call(_ context.Context, input workerrpc.Request) (workerrpc.Result, error) {
 	result, exists := w.results[input.ID]
 	switch input.Action {
 	case "start":
+		w.lastStart = input
 		if !exists {
 			w.starts++
 			result = workerrpc.Result{ID: input.ID, State: "running"}

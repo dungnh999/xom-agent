@@ -20,7 +20,7 @@ const (
 var planningSteps = [...]struct{ agent, title, prompt string }{
 	{"leader", "Phân tích yêu cầu", "Phân tích mục tiêu, phạm vi, dữ kiện và câu hỏi cần Owner xác nhận."},
 	{"research", "Nghiên cứu", "Đề xuất phương án và ghi rõ nguồn hoặc giả định. Không bịa giá, thông số hay liên kết."},
-	{"leader", "Lập kế hoạch (PRD)", "Viết PRD và kế hoạch triển khai để Owner duyệt. Bao gồm tiêu chí nghiệm thu, rủi ro và quyết định cần duyệt."},
+	{"leader", "Lập kế hoạch (PRD)", "Viết PRD để Owner duyệt, tối đa khoảng 500 từ. Trình bày mục tiêu, phạm vi, thứ tự triển khai, tiêu chí nghiệm thu và quyết định cần duyệt. Dùng dữ liệu đã có. Ghi ngắn các giả định và câu hỏi còn mở."},
 	{"designer", "Đề xuất thiết kế", "Dựa trên kế hoạch đã duyệt, mô tả thiết kế, bố cục, responsive và tiêu chí UI để Owner xem xét. Chỉ trả văn bản."},
 }
 

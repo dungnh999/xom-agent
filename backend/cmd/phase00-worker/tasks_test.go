@@ -16,6 +16,7 @@ func TestRuntimeRejectsArbitraryInvocation(t *testing.T) {
 	for _, data := range []string{
 		`{"action":"shell","id":"` + durableTestID + `"}`,
 		`{"action":"start","id":"` + durableTestID + `","instruction":"role","prompt":"plan","timeout":30,"cwd":"/"}`,
+		`{"action":"start","id":"` + durableTestID + `","instruction":"role","prompt":"plan","timeout":301}`,
 		`{"action":"status","id":"../other"}`,
 	} {
 		req := httptest.NewRequest(http.MethodPost, workerrpc.Endpoint, strings.NewReader(data))
@@ -26,9 +27,13 @@ func TestRuntimeRejectsArbitraryInvocation(t *testing.T) {
 			t.Fatalf("unexpected response to invalid runtime invocation: %d", resp.Code)
 		}
 	}
-	result, status := w.taskRequest(workerrpc.Request{Action: "start", ID: durableTestID})
-	if status != http.StatusConflict || result.Code != "sandbox_required" {
-		t.Fatal("task start was not gated by sandbox readiness")
+	req := httptest.NewRequest(http.MethodPost, workerrpc.Endpoint, strings.NewReader(
+		`{"action":"start","id":"`+durableTestID+`","instruction":"role","prompt":"plan","timeout":300}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp := httptest.NewRecorder()
+	w.handle(resp, req)
+	if resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), "sandbox_required") {
+		t.Fatalf("long task must pass validation and still require sandbox: %d %s", resp.Code, resp.Body.String())
 	}
 }
 

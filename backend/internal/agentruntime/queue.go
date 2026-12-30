@@ -42,6 +42,9 @@ func (s *Service) step(ctx context.Context) error {
 	switch task.State {
 	case "dispatching":
 		input.Action, input.Instruction, input.Prompt, input.Timeout = "start", task.instruction, task.Prompt, task.timeout
+		if task.workflowStep == planStep && input.Timeout == defaultTaskTimeoutSeconds {
+			input.Timeout = workerrpc.MaxTaskTimeoutSeconds
+		}
 	case "cancelling":
 		input.Action = "cancel"
 	default:
@@ -52,6 +55,10 @@ func (s *Service) step(ctx context.Context) error {
 		switch result.Code {
 		case "sandbox_required":
 			return s.transition(ctx, task, "paused", result.Code, "")
+		case "invalid_request":
+			if input.Action == "start" {
+				return s.transition(ctx, task, "failed", "worker_rejected_request", "")
+			}
 		case "job_not_found":
 			if input.Action == "status" {
 				return s.transition(ctx, task, "failed", "worker_job_lost", "")

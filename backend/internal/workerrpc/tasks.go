@@ -18,6 +18,7 @@ import (
 
 const Endpoint = "/v1/runtime"
 const ResultLimit = 32 << 10
+const MaxTaskTimeoutSeconds = 300
 
 var idPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -37,7 +38,7 @@ func ValidText(value string, limit int) bool {
 func (r Request) Valid() bool {
 	if r.Action == "start" {
 		return idPattern.MatchString(r.ID) && ValidText(r.Instruction, 4096) && ValidText(r.Prompt, 8192) &&
-			r.Timeout >= 15 && r.Timeout <= 120
+			r.Timeout >= 15 && r.Timeout <= MaxTaskTimeoutSeconds
 	}
 	if r.Instruction != "" || r.Prompt != "" || r.Timeout != 0 {
 		return false
