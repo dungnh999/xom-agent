@@ -85,6 +85,6 @@ export const dashboardStats = [
 ] as const;
 
 export function currentRoute(): Route {
-  const hash = window.location.hash.slice(1);
+  const hash = window.location.hash.slice(1).split('?')[0];
   return Object.hasOwn(titles, hash) ? hash as Route : 'dashboard';
 }

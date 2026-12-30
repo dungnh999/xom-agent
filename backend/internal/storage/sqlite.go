@@ -15,7 +15,7 @@ const DatabasePath = "/data/xom-agent.sqlite"
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-var versions = []string{"migrations/001_owner.sql"}
+var versions = []string{"migrations/001_owner.sql", "migrations/002_runtime.sql"}
 
 func Open(ctx context.Context, path string) (*sql.DB, error) {
 	dsn := url.URL{Scheme: "file", Path: path}

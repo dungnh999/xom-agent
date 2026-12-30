@@ -2,6 +2,8 @@
 
 App shell dùng React, TypeScript, Tailwind CSS và shadcn/ui. Container app phục vụ giao diện và API kiểm tra SQLite từ Go. Codex CLI chạy native qua hai worker systemd trên VPS Ubuntu. Xem [triển khai và nghiệm thu Phase 00 trên VPS](docs/PHASE_00_VPS.md).
 
+MVP Phase 02 dùng Worker 01 để xử lý task văn bản, với sáu vai trò, hàng đợi SQLite và Live Logs qua SSE. [Triển khai và nghiệm thu Phase 02 trên VPS](docs/PHASE_02_VPS.md).
+
 ```sh
 docker compose up --build -d app
 curl --fail http://127.0.0.1:8080/api/health

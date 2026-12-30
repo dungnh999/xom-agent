@@ -38,6 +38,35 @@ func protect(next http.HandlerFunc) http.Handler {
 	})
 }
 
+// Protect applies the same origin and request checks to authenticated JSON writes.
+func Protect(next http.HandlerFunc) http.Handler { return protect(next) }
+
+func (s *Service) RequireOwner(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.OwnerAuthorized(w, r) {
+			next(w, r)
+		}
+	}
+}
+
+func (s *Service) OwnerAuthorized(w http.ResponseWriter, r *http.Request) bool {
+	authorized, err := s.OwnerSessionActive(r)
+	if err != nil {
+		replyFailure(w, err)
+		return false
+	}
+	if !authorized {
+		reply(w, http.StatusUnauthorized, map[string]string{"code": "owner_required"})
+		return false
+	}
+	return true
+}
+
+func (s *Service) OwnerSessionActive(r *http.Request) (bool, error) {
+	state, err := s.state(r.Context(), requestToken(r))
+	return state.Owner != nil, err
+}
+
 func readJSON(w http.ResponseWriter, r *http.Request, payload any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	decoder.DisallowUnknownFields()
@@ -102,14 +131,7 @@ func (s *Service) postLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) getAudit(w http.ResponseWriter, r *http.Request) {
-	token := requestToken(r)
-	state, err := s.state(r.Context(), token)
-	if err != nil {
-		replyFailure(w, err)
-		return
-	}
-	if state.Owner == nil {
-		reply(w, http.StatusUnauthorized, map[string]string{"code": "owner_required"})
+	if !s.OwnerAuthorized(w, r) {
 		return
 	}
 	events, err := s.events(r.Context())

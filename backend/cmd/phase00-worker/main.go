@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"xom-agent/internal/phase00"
+	"xom-agent/internal/workerrpc"
 )
 
 type worker struct {
@@ -34,6 +35,8 @@ type worker struct {
 	sandboxOK   bool
 	quarantined *os.File
 	stopping    bool
+	accountAuth string
+	checkedAt   int64
 }
 
 func main() {
@@ -124,6 +127,10 @@ func activatedListener(path string) (net.Listener, error) {
 }
 
 func (w *worker) handle(resp http.ResponseWriter, req *http.Request) {
+	if req.URL.Path == workerrpc.Endpoint {
+		w.handleRuntime(resp, req)
+		return
+	}
 	fail := func(status int, code string) { writeResult(resp, status, phase00.Result{Code: code}) }
 	if req.Method != http.MethodPost || req.URL.Path != phase00.Endpoint || req.URL.RawQuery != "" {
 		fail(http.StatusNotFound, "unknown_route")
@@ -177,37 +184,50 @@ func (w *worker) start(action string) (phase00.Result, int) {
 	if action != "check" && action != "sandbox" && !w.sandboxOK {
 		return phase00.Result{Code: "sandbox_required"}, http.StatusConflict
 	}
-	lock, err := claimSlot("/run/xom-agent/jobs.lock")
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return phase00.Result{Code: "busy"}, http.StatusConflict
-	}
-	if err != nil {
-		return phase00.Result{Code: "lock_unavailable"}, http.StatusServiceUnavailable
-	}
-	peerBusy, err := w.peerJobExists()
-	if err != nil || peerBusy {
-		lock.Close()
-		if err != nil {
-			return phase00.Result{Code: "cgroup_unavailable"}, http.StatusServiceUnavailable
-		}
-		return phase00.Result{Code: "busy"}, http.StatusConflict
+	lock, failure, status := w.reserve()
+	if lock == nil {
+		return failure, status
 	}
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
 		lock.Close()
 		return phase00.Result{Code: "id_unavailable"}, http.StatusServiceUnavailable
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	w.cancel = cancel
-	w.done = make(chan struct{})
 	job := phase00.Result{ID: hex.EncodeToString(id), Action: action, State: "running"}
-	w.current = job
+	ctx := w.activate(job)
 	if action == "sandbox" {
 		w.sandboxOK = false
 	}
-	w.audit("started", job)
 	go w.run(ctx, lock, job)
 	return job, http.StatusAccepted
+}
+
+func (w *worker) reserve() (*os.File, phase00.Result, int) {
+	lock, err := claimSlot("/run/xom-agent/jobs.lock")
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, phase00.Result{Code: "busy"}, http.StatusConflict
+	}
+	if err != nil {
+		return nil, phase00.Result{Code: "lock_unavailable"}, http.StatusServiceUnavailable
+	}
+	peerBusy, err := w.peerJobExists()
+	if err != nil || peerBusy {
+		lock.Close()
+		if err != nil {
+			return nil, phase00.Result{Code: "cgroup_unavailable"}, http.StatusServiceUnavailable
+		}
+		return nil, phase00.Result{Code: "busy"}, http.StatusConflict
+	}
+	return lock, phase00.Result{}, http.StatusAccepted
+}
+
+func (w *worker) activate(job phase00.Result) context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancel = cancel
+	w.done = make(chan struct{})
+	w.current = job
+	w.audit("started", job)
+	return ctx
 }
 
 func claimSlot(path string) (*os.File, error) {
@@ -255,30 +275,42 @@ func (w *worker) run(ctx context.Context, lock *os.File, job phase00.Result) {
 	code, contained := w.execute(ctx, job)
 	job.DurationMS = time.Since(start).Milliseconds()
 	job.Code = code
-	job.State = "failed"
-	switch {
-	case !contained:
-		job.Code = "containment_failed"
-	case code == "probe_not_started":
-		// The timeout/cancel probe must first reach the sandboxed child.
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		job.State, job.Code = "timed_out", "deadline"
-	case errors.Is(ctx.Err(), context.Canceled):
-		job.State, job.Code = "cancelled", "cancel_requested"
-	case code == "ok":
-		job.State = "passed"
-	}
+	job.State, job.Code = jobOutcome(ctx, code, contained)
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if job.Action == "sandbox" {
+		w.sandboxOK = job.State == "passed"
+	}
+	if job.Action == "check" {
+		w.updateAccount(job.Code)
+	}
+	w.finish(lock, job, contained)
+}
+
+func jobOutcome(ctx context.Context, code string, contained bool) (string, string) {
+	switch {
+	case !contained:
+		return "failed", "containment_failed"
+	case code == "probe_not_started":
+		return "failed", code
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "timed_out", "deadline"
+	case errors.Is(ctx.Err(), context.Canceled):
+		return "cancelled", "cancel_requested"
+	case code == "ok":
+		return "passed", code
+	default:
+		return "failed", code
+	}
+}
+
+func (w *worker) finish(lock *os.File, job phase00.Result, contained bool) {
 	if contained {
 		lock.Close()
 	} else {
 		// Keep the global slot until an operator stops the service and systemd reaps its cgroup.
 		w.quarantined = lock
-	}
-	if job.Action == "sandbox" {
-		w.sandboxOK = job.State == "passed"
 	}
 	w.cancel()
 	w.cancel = nil
@@ -296,7 +328,7 @@ func writeResult(w http.ResponseWriter, status int, result phase00.Result) {
 }
 
 func (w *worker) audit(event string, job phase00.Result) {
-	slog.Info("phase00 audit", "event", event, "account", w.account, "job", job.ID, "action", job.Action,
+	slog.Info("worker audit", "event", event, "account", w.account, "job", job.ID, "action", job.Action,
 		"state", job.State, "code", job.Code, "duration_ms", job.DurationMS)
 }
 

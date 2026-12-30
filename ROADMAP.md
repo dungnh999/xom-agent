@@ -7,8 +7,8 @@ MVP dùng một tài khoản ChatGPT, một worker thực thi và sáu vai trò 
 | Phase | Trạng thái | Kết quả cần đạt |
 | --- | --- | --- |
 | 00 — Technical Validation | Đủ điều kiện cho MVP một worker | Worker 01 đạt login, smoke, resume, timeout và hủy trên VPS. Sandbox của cả hai worker đã đạt. Xác thực worker 02, kiểm tra journal audit và số đo tác vụ thực tế còn PENDING. |
-| 01 — Foundation | IN PROGRESS | Giữ shell 25 route, Go/SQLite WAL và Compose hiện có. Bổ sung migrations, single-owner auth, session/CSRF và setup thật. |
-| 02 — Agent Runtime | PENDING | Process manager Go, một AI account và một worker cho MVP, sáu vai trò và instruction Markdown, queue persistent, SSE, parse events, giới hạn và thu hồi tiến trình. Giữ khả năng mở rộng worker 02. |
+| 01 — Foundation | PASS | Owner xác nhận setup, login và persistence trên VPS commit `9adb5c5`. Migration, CSRF và logout có kiểm thử local. |
+| 02 — Agent Runtime | IN PROGRESS | Process manager Go, một AI account và một worker cho MVP, sáu vai trò và instruction Markdown, queue persistent, SSE, parse events, giới hạn và thu hồi tiến trình. Giữ khả năng mở rộng worker 02. |
 | 03 — Workflow | PENDING | Ba loại dự án, task dependencies, priority, retry, pause/resume, khôi phục sau restart, approval plan/design/release và tối đa ba vòng sửa mặc định. |
 | 04 — Full UI | PENDING | Hoàn thiện 25 layout theo thiết kế, nối API thật, tiếng Việt/English, trạng thái đầy đủ, tìm dự án/task và kiểm thử responsive. |
 | 05 — Developer Workspace | PENDING | Cách ly source/docs/artifacts/logs/previews theo project, file/source viewer, Git diff/history/checkpoint, xterm.js và preview an toàn. |
@@ -18,6 +18,6 @@ MVP dùng một tài khoản ChatGPT, một worker thực thi và sáu vai trò 
 
 ## Điều kiện chuyển tiếp
 
-1. Tiếp tục Phase 01 trên bằng chứng Phase 00 của worker 01. Chỉ mở rộng sang worker 02 sau khi nghiệm thu phiên ChatGPT riêng của worker đó theo [runbook VPS](docs/PHASE_00_VPS.md).
-2. Kiểm thử Owner Authentication, migrations và core system trên VPS trước khi chốt Phase 01. Thu bổ sung journal audit và số đo trong tác vụ thực tế ở các lượt nghiệm thu runtime.
+1. Phase 02 dùng worker 01 và khóa concurrency chung. Chỉ mở rộng sang worker 02 sau khi nghiệm thu phiên ChatGPT riêng của worker đó theo [runbook VPS](docs/PHASE_00_VPS.md).
+2. Kiểm thử luồng task đã xác thực qua HTTPS, JSONL, SSE, hủy và phục hồi hàng đợi trên VPS trước khi chốt Phase 02. Thu bổ sung journal audit và số đo tác vụ thực tế.
 3. Giữ các thư mục đang build được như hiện tại. Khi thêm package mới, dùng ranh giới chức năng trong Master Prompt. `compose.yaml` tiếp tục là file Compose đang sử dụng.

@@ -1,0 +1,397 @@
+import { KeyRound, Plus, Users } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Button } from './components/ui/button';
+import { Dialog, DialogContent, DialogTrigger } from './components/ui/dialog';
+import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
+import { titles } from './routes';
+
+type Agent = { id: string; name: string; instruction: string; enabled: boolean; timeout: number };
+type TaskSummary = { id: string; agentId: string; title: string; state: string; code: string; attempt: number };
+type Task = TaskSummary & { prompt: string; output: string };
+type Event = { id: number; taskId: string; state: string; code: string; occurredAt: number };
+type Account = { auth?: string; checkedAt?: number; sandboxReady?: boolean; busy?: boolean };
+
+const runtimeURL = '/api/runtime/';
+const stateLabel: Record<string, string> = {
+  queued: 'Chờ chạy', dispatching: 'Đang chuyển', running: 'Đang chạy', cancelling: 'Đang hủy',
+  paused: 'Tạm dừng', passed: 'Hoàn tất', failed: 'Thất bại', timed_out: 'Quá thời hạn', cancelled: 'Đã hủy',
+};
+const codeLabel: Record<string, string> = {
+  sandbox_required: 'Worker cần kiểm tra sandbox trước khi chạy.',
+  sandbox_failed: 'Sandbox lỗi. Kiểm tra worker trước khi chạy lại.',
+  containment_failed: 'Chưa xác nhận thu hồi tiến trình. Kiểm tra worker.',
+  chatgpt_login_required: 'Cần xác thực ChatGPT cho Worker 01.',
+  usage_limited: 'ChatGPT báo giới hạn sử dụng.',
+  deadline: 'Đã hết thời gian chạy.',
+  cancel_requested: 'Owner yêu cầu hủy.',
+  worker_interrupted: 'Worker đã bị gián đoạn.',
+  invalid_input: 'Kiểm tra lại dữ liệu đã nhập.',
+  not_found: 'Không tìm thấy dữ liệu.',
+  state_conflict: 'Trạng thái hiện tại không cho phép thao tác này.',
+  queue_full: 'Hàng đợi đã đầy.',
+};
+const describe = (code: string) => codeLabel[code] ?? code;
+
+async function readError(response: Response) {
+  const payload = await response.json().catch(() => null);
+  return codeLabel[payload?.code] ?? 'Không kết nối được runtime.';
+}
+
+async function mutate(path: string, payload: object = {}, method = 'POST') {
+  const response = await fetch(runtimeURL + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-Xom-Request': '1' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+}
+
+function useQuery<T>(path: string, live = false, poll = 0) {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let request: AbortController | undefined;
+    let reload: number | undefined;
+    async function load() {
+      request?.abort();
+      const current = new AbortController();
+      request = current;
+      try {
+        const response = await fetch(runtimeURL + path, {
+          cache: 'no-store', signal: AbortSignal.any([current.signal, AbortSignal.timeout(6000)]),
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        const result: T = await response.json();
+        if (!current.signal.aborted) {
+          setData(result);
+          setError('');
+        }
+      } catch (cause) {
+        if (!current.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không tải được runtime.');
+      }
+    }
+    void load();
+    const events = live ? new EventSource(runtimeURL + 'events') : undefined;
+    if (events) {
+      events.onmessage = () => {
+        if (reload !== undefined) return;
+        reload = window.setTimeout(() => { reload = undefined; void load(); }, 200);
+      };
+    }
+    const timer = poll ? window.setInterval(load, poll) : undefined;
+    return () => {
+      request?.abort();
+      events?.close();
+      window.clearTimeout(reload);
+      window.clearInterval(timer);
+    };
+  }, [path, refresh, live, poll]);
+  return { data, error, reload: () => setRefresh(value => value + 1) };
+}
+
+function hashID() {
+  return new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('id') ?? '';
+}
+
+function useHashID() {
+  const [id, setID] = useState(hashID);
+  useEffect(() => {
+    const change = () => setID(hashID());
+    window.addEventListener('hashchange', change);
+    return () => window.removeEventListener('hashchange', change);
+  }, []);
+  return id;
+}
+
+function QueryStatus({ error, onRetry }: { error: string; onRetry: () => void }) {
+  return error
+    ? <div className="stack"><p role="alert">{error}</p><Button onClick={onRetry}>Thử lại</Button></div>
+    : <p role="status">Đang tải…</p>;
+}
+
+function TaskBadge({ state }: { state: string }) {
+  const color = state === 'passed' ? 'green' : state === 'failed' || state === 'timed_out' ? 'red'
+    : state === 'paused' ? 'amber' : 'purple';
+  return <span className={`badge ${color}`}><i className="dot" />{stateLabel[state] ?? state}</span>;
+}
+
+function NewTask({ agents, onCreated }: { agents: Agent[]; onCreated: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  return (
+    <Dialog open={open} onOpenChange={value => { setOpen(value); setError(''); }}>
+      <DialogTrigger asChild><Button variant="primary" disabled={!agents.length}><Plus className="icon" />Task mới</Button></DialogTrigger>
+      <DialogContent title="Task mới">
+        <form className="form" onSubmit={async event => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          setPending(true);
+          setError('');
+          try {
+            await mutate('tasks', Object.fromEntries(form));
+            setOpen(false);
+            onCreated();
+          } catch (cause) {
+            setError((cause as Error).message);
+          } finally {
+            setPending(false);
+          }
+        }}>
+          <label className="field"><span>Tiêu đề</span><input name="title" required maxLength={120} /></label>
+          <label className="field"><span>Agent</span><select name="agentId" required>{agents.map(agent =>
+            <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
+          <label className="field"><span>Yêu cầu</span><textarea name="prompt" required rows={5} maxLength={8192} /></label>
+          {error && <p role="alert">{error}</p>}
+          <Button type="submit" variant="primary" disabled={pending}>Đưa vào hàng đợi</Button>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function Tasks() {
+  const [list, setList] = useState(false);
+  const tasks = useQuery<TaskSummary[]>('tasks', true, 10_000);
+  const agents = useQuery<Agent[]>('agents');
+  const columns = [
+    { label: 'To do', color: 'dim', states: ['queued', 'paused'] },
+    { label: 'In progress', color: 'purple', states: ['dispatching', 'running', 'cancelling'] },
+    { label: 'Done', color: 'green', states: ['passed', 'failed', 'timed_out', 'cancelled'] },
+  ];
+  const agentName = (id: string) => agents.data?.find(agent => agent.id === id)?.name ?? id;
+  const detail = (id: string) => `#task-detail?id=${id}`;
+  return (
+    <>
+      <PageHeader title={titles.tasks} description="Quản lý nhiệm vụ và chuyển giao giữa các agent.">
+        <NewTask agents={agents.data?.filter(agent => agent.enabled) ?? []} onCreated={tasks.reload} />
+      </PageHeader>
+      <div className="filters">
+        <Button aria-pressed={!list} variant={!list ? 'primary' : 'default'} onClick={() => setList(false)}>Kanban</Button>
+        <Button aria-pressed={list} variant={list ? 'primary' : 'default'} onClick={() => setList(true)}>Danh sách</Button>
+      </div>
+      {agents.error && <QueryStatus error={agents.error} onRetry={agents.reload} />}
+      {(!tasks.data || tasks.error) ? <QueryStatus error={tasks.error} onRetry={tasks.reload} />
+        : list ? (
+          <div className="table-wrap"><table>
+            <thead><tr>{['Mã', 'Tiêu đề', 'Agent', 'Trạng thái', 'Lượt'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+            <tbody>{tasks.data.length === 0 ? <tr><td colSpan={5}>Chưa có dữ liệu nhiệm vụ</td></tr>
+              : tasks.data.map(task => <tr key={task.id}>
+                <td className="mono">{task.id.slice(0, 8)}</td><td><a href={detail(task.id)}>{task.title}</a></td>
+                <td>{agentName(task.agentId)}</td><td><TaskBadge state={task.state} /></td><td>{task.attempt}</td>
+              </tr>)}</tbody>
+          </table></div>
+        ) : (
+          <div className="kanban" tabIndex={0} aria-label="Bảng Kanban">
+            {columns.map(column => {
+              const items = tasks.data?.filter(task => column.states.includes(task.state)) ?? [];
+              return <section className="column" key={column.label}>
+                <div className="column-head"><i className={`dot ${column.color}`} />{column.label}</div>
+                {items.length === 0 ? <Empty /> : <div className="stack">
+                  {items.map(task => <article className="card pad min-w-0" key={task.id}>
+                    <a className="break-words" href={detail(task.id)}><b>{task.title}</b></a>
+                    <div className="row between mt-2"><small>{agentName(task.agentId)}</small><TaskBadge state={task.state} /></div>
+                  </article>)}
+                </div>}
+              </section>;
+            })}
+          </div>
+        )}
+    </>
+  );
+}
+
+export function TaskDetail() {
+  const id = useHashID();
+  return id ? <SelectedTask key={id} id={id} />
+    : <><PageHeader title={titles['task-detail']} description="Chọn nhiệm vụ trong Task Board." /><RouteButton to="tasks">Task Board</RouteButton></>;
+}
+
+function SelectedTask({ id }: { id: string }) {
+  const query = useQuery<Task>(`tasks/${encodeURIComponent(id)}`, true, 10_000);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const task = query.data;
+  async function change(action: 'cancel' | 'retry') {
+    setPending(true);
+    setError('');
+    try {
+      await mutate(`tasks/${encodeURIComponent(id)}/${action}`);
+      query.reload();
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <>
+      <PageHeader title={titles['task-detail']} description={task?.title ?? 'Trạng thái và kết quả nhiệm vụ.'}>
+        <RouteButton to="tasks">Task Board</RouteButton>
+      </PageHeader>
+      {(!task || query.error) ? <QueryStatus error={query.error} onRetry={query.reload} /> : <div className="grid two">
+        <Panel title="Mô tả"><p className="whitespace-pre-wrap break-words">{task.prompt}</p></Panel>
+        <Panel title="Thuộc tính">
+          <div className="stack">
+            <TaskBadge state={task.state} />
+            {task.code && task.code !== 'ok' && <p>{describe(task.code)}</p>}
+            <small>Agent {task.agentId} · Lượt {task.attempt}</small>
+            <div className="actions">
+              {['queued', 'dispatching', 'running', 'paused'].includes(task.state) &&
+                <Button disabled={pending} onClick={() => change('cancel')}>Hủy task</Button>}
+              {task.attempt < 4 && ['paused', 'failed', 'timed_out', 'cancelled'].includes(task.state) &&
+                <Button disabled={pending} onClick={() => change('retry')}>Chạy lại</Button>}
+            </div>
+            {error && <p role="alert">{error}</p>}
+          </div>
+        </Panel>
+        <Panel title="Kết quả">{task.output ? <pre className="whitespace-pre-wrap break-words">{task.output}</pre> : <Empty>Chưa có kết quả</Empty>}</Panel>
+      </div>}
+    </>
+  );
+}
+
+export function Agents() {
+  const agents = useQuery<Agent[]>('agents');
+  return (
+    <>
+      <PageHeader title={titles.agents} description="Sáu vai trò dùng chung Worker 01." />
+      {!agents.data || agents.error ? <QueryStatus error={agents.error} onRetry={agents.reload} />
+        : <div className="grid three">{agents.data.map(agent => (
+          <article className="card pad stack" key={agent.id}>
+            <div className="row between"><span className="avatar square"><Users className="icon" /></span>
+              <span className={`badge ${agent.enabled ? 'green' : 'amber'}`}>{agent.enabled ? 'Đang bật' : 'Đã tắt'}</span></div>
+            <h2>{agent.name}</h2>
+            <a className="btn" href={`#agent-detail?id=${agent.id}`}>Cấu hình</a>
+          </article>
+        ))}</div>}
+    </>
+  );
+}
+
+export function AgentDetail() {
+  const id = useHashID();
+  const agents = useQuery<Agent[]>('agents');
+  const agent = agents.data?.find(value => value.id === id);
+  return (
+    <>
+      <PageHeader title={titles['agent-detail']} description={agent?.name ?? 'Chọn vai trò để cấu hình.'}>
+        <RouteButton to="agents">Agent Team</RouteButton>
+      </PageHeader>
+      {(!agents.data || agents.error) ? <QueryStatus error={agents.error} onRetry={agents.reload} />
+        : agent ? <AgentEditor key={agent.id} agent={agent} />
+        : <Empty>Chưa chọn Agent</Empty>}
+    </>
+  );
+}
+
+function AgentEditor({ agent }: { agent: Agent }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    setSaved(false);
+    try {
+      await mutate(`agents/${agent.id}`, {
+        instruction: fields.get('instruction'), timeout: Number(fields.get('timeout')), enabled: fields.has('enabled'),
+      }, 'PUT');
+      setSaved(true);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className="grid two">
+    <Panel title="Instruction Editor">
+      <form className="form" onSubmit={save} onChange={() => setSaved(false)}>
+        <label className="field"><span>Chỉ dẫn</span><textarea name="instruction" defaultValue={agent.instruction} required rows={8} maxLength={4096} /></label>
+        <label className="field"><span>Timeout (giây)</span><input name="timeout" type="number" defaultValue={agent.timeout} required min={15} max={120} /></label>
+        <label className="row"><input type="checkbox" name="enabled" defaultChecked={agent.enabled} /> Bật Agent</label>
+        <Button variant="primary" type="submit" disabled={busy}>Lưu cấu hình</Button>
+        {saved && <p role="status">Đã lưu cấu hình.</p>}
+        {error && <p role="alert">{error}</p>}
+      </form>
+    </Panel>
+    <div className="stack">
+      <Panel title="Thông tin agent"><p>{agent.name} · ChatGPT Account 01</p></Panel>
+      <Panel title="Quyền hạn"><p>Trả kết quả văn bản trong sandbox read-only. Tối đa ba lượt chạy lại theo yêu cầu Owner.</p></Panel>
+    </div>
+  </div>;
+}
+
+export function Accounts() {
+  const account = useQuery<Account>('account', false, 5000);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const loginStatus = account.data?.auth === 'authenticated' ? 'Đã xác thực ChatGPT'
+    : account.data?.auth === 'login_required' ? 'Cần đăng nhập'
+    : account.data?.auth === 'unavailable' ? 'Worker chưa khả dụng' : 'Chưa xác minh';
+  async function check() {
+    setBusy(true);
+    setError('');
+    try {
+      await mutate('account/check');
+      account.reload();
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    <PageHeader title={titles.accounts} description="Tài khoản ChatGPT dùng cho Codex CLI." />
+    <div className="grid two">
+      <Panel title="ChatGPT Account 01" action={<Button onClick={check} disabled={busy || account.data?.busy}>Kiểm tra</Button>}>
+        <div className="row"><span className="avatar square"><KeyRound className="icon" /></span><span>{loginStatus}</span></div>
+        <div className="kv mt-4">
+          <div><span>Runtime</span><b>Codex CLI · Worker 01</b></div>
+          <div><span>Sandbox</span><b>{account.data?.sandboxReady ? 'Đã kiểm tra' : 'Chưa xác nhận'}</b></div>
+          <div><span>Quota</span><b>Unknown</b></div>
+          {account.data?.checkedAt ? <div><span>Lần kiểm tra</span><b>{new Date(account.data.checkedAt * 1000).toLocaleString('vi-VN')}</b></div> : null}
+        </div>
+        {(error || account.error) && <p role="alert">{error || account.error}</p>}
+      </Panel>
+      <Panel title="Cấu hình sử dụng">
+        <div className="kv"><div><span>Agent</span><b>6</b></div><div><span>Chạy đồng thời</span><b>1</b></div>
+          <div><span>Paid API fallback</span><b>Tắt</b></div></div>
+        <small>Đăng nhập và đăng xuất Codex qua terminal VPS của Worker 01.</small>
+      </Panel>
+    </div>
+  </>;
+}
+
+export function LiveLogs() {
+  const [status, setStatus] = useState('Đang kết nối…');
+  const [events, setEvents] = useState<Event[]>([]);
+  useEffect(() => {
+    const stream = new EventSource(runtimeURL + 'events');
+    stream.onopen = () => setStatus('Đã kết nối');
+    stream.onerror = () => setStatus('Mất kết nối. Đang thử lại…');
+    stream.onmessage = message => {
+      try {
+        const event: Event = JSON.parse(message.data);
+        setEvents(current => current.some(item => item.id === event.id) ? current : [...current.slice(-99), event]);
+      } catch {
+        setStatus('Không đọc được sự kiện.');
+      }
+    };
+    return () => stream.close();
+  }, []);
+  return <>
+    <PageHeader title={titles.logs} description="Nhật ký trạng thái từ hàng đợi Codex CLI." />
+    <p role="status" className="muted">{status}</p>
+    <div className="card terminal placeholder-terminal">
+      {events.length ? events.map(event => (
+        <p key={event.id}>{new Date(event.occurredAt * 1000).toLocaleTimeString('vi-VN')} · {event.taskId.slice(0, 8)} · {stateLabel[event.state] ?? event.state}
+          {event.code ? ` · ${describe(event.code)}` : ''}</p>
+      )) : <p>Chưa có sự kiện task.</p>}
+    </div>
+  </>;
+}

@@ -183,6 +183,11 @@ func (w *worker) isolated() bool {
 }
 
 func verifyEvents(raw []byte, answer string) (string, bool) {
+	thread, message, ok := parseEvents(raw)
+	return thread, ok && message == answer
+}
+
+func parseEvents(raw []byte) (string, string, bool) {
 	var thread, message string
 	completed := false
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
@@ -197,12 +202,12 @@ func verifyEvents(raw []byte, answer string) (string, bool) {
 			} `json:"item"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &event) != nil {
-			return "", false
+			return "", "", false
 		}
 		switch event.Type {
 		case "thread.started":
 			if thread != "" || !threadID.MatchString(event.ThreadID) {
-				return "", false
+				return "", "", false
 			}
 			thread = event.ThreadID
 		case "item.started", "item.completed":
@@ -212,19 +217,19 @@ func verifyEvents(raw []byte, answer string) (string, bool) {
 					continue
 				}
 				if completed {
-					return "", false
+					return "", "", false
 				}
 				message = strings.TrimSpace(event.Item.Text)
-			case "command_execution", "mcp_tool_call", "web_search", "file_change":
-				return "", false
+			case "command_execution", "mcp_tool_call", "web_search", "file_change", "dynamic_tool_call":
+				return "", "", false
 			}
 		case "turn.failed", "error":
-			return "", false
+			return "", "", false
 		case "turn.completed":
 			completed = true
 		}
 	}
-	return thread, scanner.Err() == nil && completed && thread != "" && message == answer
+	return thread, message, scanner.Err() == nil && completed && thread != "" && message != ""
 }
 
 type commandResult struct {
@@ -234,6 +239,10 @@ type commandResult struct {
 }
 
 func (w *worker) codex(ctx context.Context, id, cwd string, args []string) commandResult {
+	return w.codexInput(ctx, id, cwd, "", args)
+}
+
+func (w *worker) codexInput(ctx context.Context, id, cwd, prompt string, args []string) commandResult {
 	if ctx.Err() != nil {
 		return commandResult{code: "interrupted", contained: true}
 	}
@@ -242,6 +251,9 @@ func (w *worker) codex(ctx context.Context, id, cwd string, args []string) comma
 		return commandResult{code: "cgroup_unavailable", contained: true}
 	}
 	cmd := exec.Command(codexPath, args...)
+	if prompt != "" {
+		cmd.Stdin = strings.NewReader(prompt)
+	}
 	cmd.Dir = cwd
 	cmd.Env = []string{"HOME=" + w.state, "CODEX_HOME=" + filepath.Join(w.state, "codex"), "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "TERM=dumb"}
 	stdout, stderr := limitedBuffer{limit: 2 << 20}, limitedBuffer{limit: 32 << 10}

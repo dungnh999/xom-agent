@@ -1,0 +1,201 @@
+package agentruntime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"xom-agent/internal/auth"
+	"xom-agent/internal/workerrpc"
+)
+
+func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
+	read := func(path string, handler http.HandlerFunc) {
+		mux.HandleFunc("GET /api/runtime/"+path, owner.RequireOwner(handler))
+	}
+	write := func(method, path string, handler http.HandlerFunc) {
+		mux.Handle(method+" /api/runtime/"+path, auth.Protect(owner.RequireOwner(handler)))
+	}
+
+	read("agents", func(w http.ResponseWriter, r *http.Request) {
+		items, err := s.agents(r.Context())
+		respond(w, http.StatusOK, items, err)
+	})
+	write("PUT", "agents/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Instruction string `json:"instruction"`
+			Enabled     *bool  `json:"enabled"`
+			Timeout     int    `json:"timeout"`
+		}
+		if decode(w, r, &input) {
+			if input.Enabled == nil {
+				respond(w, http.StatusBadRequest, nil, errInvalid)
+				return
+			}
+			err := s.changeAgent(r.Context(), r.PathValue("id"), input.Instruction, *input.Enabled, input.Timeout)
+			respond(w, http.StatusNoContent, nil, err)
+		}
+	})
+	read("tasks", func(w http.ResponseWriter, r *http.Request) {
+		items, err := s.list(r.Context())
+		respond(w, http.StatusOK, items, err)
+	})
+	read("tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		task, err := s.task(r.Context(), r.PathValue("id"))
+		respond(w, http.StatusOK, task, err)
+	})
+	write("POST", "tasks", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			AgentID string `json:"agentId"`
+			Title   string `json:"title"`
+			Prompt  string `json:"prompt"`
+		}
+		if decode(w, r, &input) {
+			task, err := s.enqueue(r.Context(), input.AgentID, input.Title, input.Prompt)
+			respond(w, http.StatusCreated, task, err)
+		}
+	})
+	for _, action := range []string{"cancel", "retry"} {
+		write("POST", "tasks/{id}/"+action, func(w http.ResponseWriter, r *http.Request) {
+			if decode(w, r, new(struct{})) {
+				respond(w, http.StatusNoContent, nil, s.changeTask(r.Context(), r.PathValue("id"), action == "retry"))
+			}
+		})
+	}
+	read("account", func(w http.ResponseWriter, r *http.Request) {
+		info, err := s.worker.Call(r.Context(), workerrpc.Request{Action: "account"})
+		if err != nil {
+			info.Auth = "unavailable"
+		}
+		respond(w, http.StatusOK, info, nil)
+	})
+	write("POST", "account/check", func(w http.ResponseWriter, r *http.Request) {
+		if !decode(w, r, new(struct{})) {
+			return
+		}
+		info, err := s.worker.Call(r.Context(), workerrpc.Request{Action: "check"})
+		if err != nil && info.Code == "busy" {
+			err = errState
+		}
+		respond(w, http.StatusAccepted, info, err)
+	})
+	read("events", func(w http.ResponseWriter, r *http.Request) { s.stream(w, r, owner) })
+}
+
+func decode(w http.ResponseWriter, r *http.Request, destination any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(destination) != nil || decoder.Decode(new(any)) != io.EOF {
+		respond(w, http.StatusBadRequest, nil, errInvalid)
+		return false
+	}
+	return true
+}
+
+func respond(w http.ResponseWriter, status int, data any, err error) {
+	if err != nil {
+		code := "runtime_unavailable"
+		status = http.StatusServiceUnavailable
+		switch {
+		case errors.Is(err, errInvalid):
+			code, status = errInvalid.Error(), http.StatusBadRequest
+		case errors.Is(err, errMissing):
+			code, status = errMissing.Error(), http.StatusNotFound
+		case errors.Is(err, errState):
+			code, status = errState.Error(), http.StatusConflict
+		case errors.Is(err, errFull):
+			code, status = errFull.Error(), http.StatusTooManyRequests
+		}
+		data = map[string]string{"code": code}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if status != http.StatusNoContent {
+		_ = json.NewEncoder(w).Encode(data)
+	}
+}
+
+func (s *Service) stream(w http.ResponseWriter, r *http.Request, owner *auth.Service) {
+	ctx := r.Context()
+	var after int64
+	cursor := r.Header.Get("Last-Event-ID")
+	if cursor != "" {
+		var err error
+		after, err = strconv.ParseInt(cursor, 10, 64)
+		if err != nil || after < 0 {
+			respond(w, http.StatusBadRequest, nil, errInvalid)
+			return
+		}
+	} else if err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT id-1 FROM runtime_event ORDER BY id DESC LIMIT 1 OFFSET 49), 0)
+	`).Scan(&after); err != nil {
+		respond(w, http.StatusServiceUnavailable, nil, err)
+		return
+	}
+	controller := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	var lastWrite time.Time
+	for {
+		authorized, err := owner.OwnerSessionActive(r)
+		if err != nil || !authorized {
+			return
+		}
+		events, err := s.eventsAfter(ctx, after)
+		if err != nil {
+			return
+		}
+		if len(events) > 0 || time.Since(lastWrite) >= 8*time.Second {
+			if err := controller.SetWriteDeadline(time.Now().Add(12 * time.Second)); err != nil {
+				return
+			}
+			if len(events) == 0 {
+				if _, err := io.WriteString(w, ": heartbeat\n\n"); err != nil {
+					return
+				}
+			}
+			for _, event := range events {
+				data, _ := json.Marshal(event)
+				if _, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", event.ID, data); err != nil {
+					return
+				}
+				after = event.ID
+			}
+			if controller.Flush() != nil {
+				return
+			}
+			lastWrite = time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *Service) eventsAfter(ctx context.Context, after int64) ([]Event, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id,task_id,state,code,occurred_at FROM runtime_event WHERE id>? ORDER BY id LIMIT 100", after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []Event
+	for rows.Next() {
+		var event Event
+		if err := rows.Scan(&event.ID, &event.TaskID, &event.State, &event.Code, &event.OccurredAt); err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, rows.Err()
+}

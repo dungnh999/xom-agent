@@ -6,15 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"xom-agent/internal/agentruntime"
 	"xom-agent/internal/auth"
 	"xom-agent/internal/phase00"
 	"xom-agent/internal/storage"
+	"xom-agent/internal/workerrpc"
 )
 
 func main() {
@@ -51,11 +54,23 @@ func printSetupCode() error {
 func run() error {
 	startup, cancelStartup := context.WithTimeout(context.Background(), 10*time.Second)
 	db, err := storage.Open(startup, storage.DatabasePath)
+	if err != nil {
+		cancelStartup()
+		return err
+	}
+	defer db.Close()
+	runtime, err := agentruntime.New(startup, db, workerrpc.NewClient())
 	cancelStartup()
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	runtimeDone := make(chan struct{})
+	go func() {
+		defer close(runtimeDone)
+		runtime.Run(ctx)
+	}()
+	defer func() { stop(); <-runtimeDone }()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -74,11 +89,14 @@ func run() error {
 		_ = json.NewEncoder(w).Encode(map[string]string{"sqlite": status})
 	})
 	mux.HandleFunc("/api/", http.NotFound)
-	auth.New(db).Register(mux)
+	owner := auth.New(db)
+	owner.Register(mux)
+	runtime.Register(mux, owner)
 	mux.Handle("/", http.FileServer(http.Dir("/app/web")))
 
 	server := &http.Server{
 		Addr:              ":8080",
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -91,8 +109,6 @@ func run() error {
 		}),
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	closed := make(chan error, 1)
 	go func() {
 		log.Print("xóm Agent listening on :8080")

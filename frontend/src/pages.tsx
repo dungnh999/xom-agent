@@ -1,35 +1,11 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Activity, Box, FolderOpen, KeyRound, Plus, RefreshCw } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Activity, Box, FolderOpen, Plus, RefreshCw } from 'lucide-react';
 import { Brand, NasResources, ThemeSelect, type Theme } from './components/app-shell';
 import { Button } from './components/ui/button';
 import { readAudit, signIn, type AuditEvent, type Owner, type OwnerSession } from './owner-api';
 import { dashboardStats, titles, type Route } from './routes';
-
-function PageHeader({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
-  return (
-    <div className="page-head">
-      <div><h1>{title}</h1><p>{description}</p></div>
-      {children && <div className="actions">{children}</div>}
-    </div>
-  );
-}
-
-function Panel({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
-  return (
-    <section className="card pad min-w-0">
-      <div className="card-head"><h2>{title}</h2>{action}</div>
-      {children}
-    </section>
-  );
-}
-
-function Empty({ children = 'Chưa có dữ liệu' }: { children?: ReactNode }) {
-  return <div className="empty">{children}</div>;
-}
-
-function RouteButton({ to, children, primary = false }: { to: Route; children: ReactNode; primary?: boolean }) {
-  return <Button asChild variant={primary ? 'primary' : 'default'}><a href={`#${to}`}>{children}</a></Button>;
-}
+import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
+import { Accounts, AgentDetail, Agents, LiveLogs, TaskDetail, Tasks } from './runtime-pages';
 
 type Health = 'loading' | 'online' | 'offline' | 'error';
 
@@ -128,35 +104,6 @@ function Dashboard({ status }: { status: Health }) {
   );
 }
 
-function Accounts() {
-  return (
-    <>
-      <PageHeader title="AI Accounts" description="Quản lý hai tài khoản ChatGPT độc lập cho Codex CLI." />
-      <div className="grid two">
-        {(['01', '02']).map((id) => (
-          <article key={id} className="card pad stack">
-            <div className="row between">
-              <div className="row"><span className="avatar square large"><KeyRound className="icon lg" /></span>
-                <div><h2>ChatGPT Account {id}</h2><small>{id === '01' ? 'Development' : 'Research / QA'}</small></div>
-              </div>
-              <span className="badge amber"><i className="dot" />Chưa xác minh</span>
-            </div>
-            <div className="kv">
-              <div><span>Runtime</span><b>Codex CLI</b></div>
-              <div><span>Quota</span><b>Unknown</b></div>
-              <div><span>Session</span><b>Chưa có dữ liệu</b></div>
-            </div>
-          </article>
-        ))}
-      </div>
-      <div className="grid two mt-4">
-        <Panel title="Cấu hình sử dụng"><Empty>Phase 00 xác thực từng tài khoản qua terminal NAS.</Empty></Panel>
-        <Panel title="Thông tin bảo mật"><div className="kv"><div><span>Paid API fallback</span><b>Tắt</b></div></div></Panel>
-      </div>
-    </>
-  );
-}
-
 function Monitoring({ status, refresh }: ReturnType<typeof useHealth>) {
   return (
     <>
@@ -188,8 +135,8 @@ function Settings({ theme, setTheme, owner }: ThemeProps & { owner: Owner }) {
       <div className="grid two">
         <Panel title="Runtime">
           <div className="kv">
-            <div><span>Giới hạn RAM mỗi Codex smoke</span><b>2 GB</b></div>
-            <div><span>Môi trường</span><b>Phase 00</b></div>
+            <div><span>Giới hạn RAM mỗi worker</span><b>2 GiB</b></div>
+            <div><span>Thực thi đồng thời</span><b>1</b></div>
           </div>
         </Panel>
         <Panel title="Bảo mật">
@@ -245,35 +192,6 @@ function ProjectCreate() {
   );
 }
 
-function Tasks() {
-  const [list, setList] = useState(false);
-  return (
-    <>
-      <PageHeader title="Task Board" description="Quản lý nhiệm vụ và chuyển giao giữa các agent.">
-        <Button variant="primary" disabled><Plus className="icon" />Task mới</Button>
-      </PageHeader>
-      <div className="filters">
-        <Button aria-pressed={!list} variant={!list ? 'primary' : 'default'} onClick={() => setList(false)}>Kanban</Button>
-        <Button aria-pressed={list} variant={list ? 'primary' : 'default'} onClick={() => setList(true)}>Danh sách</Button>
-      </div>
-      {list ? (
-        <div className="table-wrap">
-          <table>
-            <thead><tr>{['Mã', 'Tiêu đề', 'Agent', 'Trạng thái', 'Ưu tiên'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-            <tbody><tr><td colSpan={5}>Chưa có dữ liệu nhiệm vụ</td></tr></tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="kanban" tabIndex={0} aria-label="Bảng Kanban">
-          {([['To do', 'dim'], ['In progress', 'purple'], ['Done', 'green']]).map(([label, color]) => (
-            <section className="column" key={label}><div className="column-head"><i className={`dot ${color}`} />{label}</div><Empty /></section>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
-
 function Preview() {
   const [device, setDevice] = useState('desktop');
   return (
@@ -297,9 +215,6 @@ function Preview() {
 const pendingLayouts = {
   'project-detail': ['Thông tin dự án', 'Tiến độ dự án', 'Pipeline (Workflow)'],
   pipeline: ['Workflow', 'Điểm phê duyệt', 'Chính sách QA'],
-  agents: ['Đội Agent'],
-  'agent-detail': ['Thông tin agent', 'Giới hạn hoạt động', 'Instruction Editor', 'Quyền hạn'],
-  'task-detail': ['Mô tả', 'Thuộc tính', 'Tiêu chí nghiệm thu', 'Artifact'],
   chat: ['Conversation', 'Thành viên dự án'],
   git: ['Commit history', 'Changes'],
   approvals: ['Yêu cầu phê duyệt'],
@@ -443,6 +358,9 @@ export function WorkspacePage({ route, theme, setTheme, health, owner }: ThemePr
     case 'monitoring': return <Monitoring {...health} />;
     case 'project-create': return <ProjectCreate />;
     case 'tasks': return <Tasks />;
+    case 'task-detail': return <TaskDetail />;
+    case 'agents': return <Agents />;
+    case 'agent-detail': return <AgentDetail />;
     case 'preview': return <Preview />;
     case 'projects': return (
       <>
@@ -465,12 +383,7 @@ export function WorkspacePage({ route, theme, setTheme, health, owner }: ThemePr
         </div>
       </>
     );
-    case 'logs': return (
-      <>
-        <PageHeader title="Live Logs" description="Nhật ký thực thi Codex CLI theo thời gian thực." />
-        <div className="card terminal placeholder-terminal"><p>Chưa có stream log.</p></div>
-      </>
-    );
+    case 'logs': return <LiveLogs />;
     default: return <PendingLayout route={route} />;
   }
 }
