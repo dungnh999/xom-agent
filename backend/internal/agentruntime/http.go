@@ -46,6 +46,26 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 		respond(w, http.StatusOK, items, err)
 	})
 	const workflowPath = "/api/projects/{projectID}/workflow"
+	const developerPath = "/api/projects/{projectID}/developer"
+	mux.HandleFunc("GET "+developerPath, owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		view, err := s.developerView(r.Context(), r.PathValue("projectID"), r.URL.Query().Get("version"))
+		respond(w, http.StatusOK, view, err)
+	}))
+	mux.Handle("POST "+developerPath+"/start", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		if decode(w, r, new(struct{})) {
+			respond(w, http.StatusNoContent, nil, s.startDeveloper(r.Context(), r.PathValue("projectID")))
+		}
+	})))
+	mux.Handle("POST "+developerPath+"/review", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Version  string `json:"version"`
+			Decision string `json:"decision"`
+			Feedback string `json:"feedback"`
+		}
+		if decode(w, r, &input) {
+			respond(w, http.StatusNoContent, nil, s.reviewDeveloper(r.Context(), r.PathValue("projectID"), input.Version, input.Decision, input.Feedback))
+		}
+	})))
 	mux.HandleFunc("GET "+workflowPath, owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
 		view, err := s.workflow(r.Context(), r.PathValue("projectID"))
 		respond(w, http.StatusOK, view, err)

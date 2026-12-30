@@ -10,9 +10,9 @@ MVP mặc định dùng một tài khoản ChatGPT và sáu vai trò Agent. Owne
 | 01 — Foundation | PASS | Owner xác nhận setup, login và persistence trên VPS commit `9adb5c5`. Migration, CSRF và logout có kiểm thử local. |
 | 02 — Agent Runtime | MVP thực thi PASS · SSE reconnect PENDING | VPS đã xác nhận thực thi Codex, hiển thị kết quả, hàng đợi tuần tự, hủy, phục hồi sau restart, journal và CPU/RAM. Live Logs hiển thị sự kiện. Còn xác minh tự nối lại khi mất kết nối. |
 | 03 — Workflow | IN PROGRESS | VPS xác nhận Pipeline qua duyệt PRD đến hoàn tất đề xuất thiết kế. Mockup responsive và cổng duyệt thiết kế đã kiểm thử local, chờ nghiệm thu VPS. Tiếp theo chuyển thiết kế đã duyệt cho Developer. Các mốc còn lại gồm duyệt release, priority, pause/resume, phân công lại và tối đa ba vòng sửa QA mặc định. |
-| Account Manager & Quota Recovery | IN PROGRESS · Auto-resume VPS PENDING | Worker 01 đã hiển thị hai cửa sổ quota thật. Còn đối chiếu tên gói, số liệu với Codex và nghiệm thu tự resume trên Worker 01 trước Developer Workspace. |
+| Account Manager & Quota Recovery | Tạm chốt · Auto-resume VPS PENDING | Worker 01 đã hiển thị hai cửa sổ quota thật. Theo dõi phần đối chiếu tên gói và tự resume khi có bằng chứng VPS. |
 | 04 — Full UI | PENDING | Hoàn thiện 25 layout theo thiết kế, nối API thật, tiếng Việt/English, trạng thái đầy đủ, tìm dự án/task và kiểm thử responsive. |
-| 05 — Developer Workspace | PENDING | Cách ly source/docs/artifacts/logs/previews theo project, file/source viewer, Git diff/history/checkpoint, xterm.js và preview an toàn. |
+| 05 — Developer Workspace | MVP IN PROGRESS · VPS PENDING | Developer static sau duyệt mockup, hai task có thứ tự, source/Git/preview cách ly và duyệt phiên bản. Nghiệm thu Worker native trên VPS, import repository và QA thực thi còn chờ. |
 | 06 — Production Hardening | PENDING | Security, audit, giới hạn tài nguyên đo được, backup/restore, unit/integration/E2E và kiểm tra đường dẫn, log, quyền. |
 | 07 — Deployment | PENDING | Production image, Compose, health checks và hướng dẫn triển khai tại `/opt/xom-agent` trên Ubuntu VPS. |
 | 08 — Real Product Validation | PENDING | Một Micro SaaS nhỏ đi từ yêu cầu đến release approval qua workflow thật. |

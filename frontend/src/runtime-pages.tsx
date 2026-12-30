@@ -45,6 +45,8 @@ const codeLabel: Record<string, string> = {
   worker_interrupted: 'Worker đã bị gián đoạn.',
   worker_rejected_request: 'Worker từ chối yêu cầu. Kiểm tra phiên bản Worker trên VPS rồi chạy lại.',
   invalid_mockup: 'Designer trả về dữ liệu mockup không hợp lệ. Hãy chạy lại task.',
+  invalid_static_source: 'Developer trả cấu trúc source tĩnh sai. Có thể chạy lại task.',
+  static_build_failed: 'Kiểm tra hoặc lưu bản build tĩnh thất bại.',
   invalid_input: 'Kiểm tra lại dữ liệu đã nhập.',
   not_found: 'Không tìm thấy dữ liệu.',
   project_not_found: 'Không tìm thấy dự án.',

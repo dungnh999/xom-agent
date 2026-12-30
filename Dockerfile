@@ -22,7 +22,7 @@ FROM scratch AS worker-export
 COPY --from=worker-build /out/xom-agent-worker /xom-agent-worker
 
 FROM alpine:3.23
-RUN apk add --no-cache sqlite-libs \
+RUN apk add --no-cache sqlite-libs git \
     && addgroup -g 1000 app \
     && adduser -S -D -H -u 1000 -G app app \
     && install -d -o app -g app -m 0700 /data \

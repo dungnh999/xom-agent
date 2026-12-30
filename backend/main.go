@@ -65,6 +65,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	runtime.WorkspaceRoot = "/data/workspaces"
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	runtimeDone := make(chan struct{})
 	go func() {

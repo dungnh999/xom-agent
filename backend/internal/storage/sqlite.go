@@ -24,6 +24,7 @@ var versions = []string{
 	"migrations/006_design_approval.sql",
 	"migrations/007_accounts.sql",
 	"migrations/008_quota_recovery.sql",
+	"migrations/009_developer_workspace.sql",
 }
 
 func Open(ctx context.Context, path string) (*sql.DB, error) {

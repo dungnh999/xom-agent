@@ -79,6 +79,7 @@ function Status({ value }: { value: string }) {
   const labels: Record<string, string> = {
     planning: 'Đang lập kế hoạch', designing: 'Đang thiết kế', design_ready: 'Đã có đề xuất thiết kế',
     design_approved: 'Đã duyệt thiết kế',
+    developing: 'Developer đang triển khai', build_ready: 'Chờ duyệt bản build', qa_ready: 'Sẵn sàng bàn giao QA',
   };
   return <span className="badge amber"><i className="dot" />{labels[value] ?? value}</span>;
 }
@@ -219,6 +220,8 @@ function SelectedProject({ id }: { id: string }) {
 const pipelineLink = (id: string) => `#pipeline?id=${encodeURIComponent(id)}`;
 const previewLink = (id: string) => `#preview?id=${encodeURIComponent(id)}`;
 const taskLink = (id: string) => `#task-detail?id=${encodeURIComponent(id)}`;
+const workspaceLink = (id: string, route: 'files' | 'source' | 'git' | 'preview') =>
+  `#${route}?id=${encodeURIComponent(id)}${route === 'preview' ? '&view=product' : ''}`;
 
 function ProjectNav({ id, current }: { id: string; current: 'overview' | 'pipeline' | 'preview' }) {
   return <nav className="filters" aria-label="Điều hướng dự án">
@@ -229,9 +232,10 @@ function ProjectNav({ id, current }: { id: string; current: 'overview' | 'pipeli
       <a href={pipelineLink(id)} aria-current={current === 'pipeline' ? 'page' : undefined}>Pipeline</a>
     </Button>
     <Button asChild><a href={projectTasksLink(id)}>Tasks</a></Button>
-    {['Chat', 'Files', 'Logs'].map(label => (
+    {['Chat', 'Logs'].map(label => (
       <Button key={label} disabled title="Chưa kết nối với dự án">{label}</Button>
     ))}
+    <Button asChild><a href={workspaceLink(id, 'files')}>Files</a></Button>
     <Button variant={current === 'preview' ? 'primary' : 'default'} asChild>
       <a href={previewLink(id)} aria-current={current === 'preview' ? 'page' : undefined}>Preview</a>
     </Button>
@@ -247,7 +251,7 @@ const workflowLabels: Record<string, string> = {
   queued: 'Chờ chạy', dispatching: 'Đang chuyển', running: 'Đang chạy', passed: 'Hoàn tất',
   failed: 'Thất bại', timed_out: 'Quá thời hạn', paused: 'Tạm dừng', cancelling: 'Đang hủy', cancelled: 'Đã hủy',
 };
-const workflowAgents: Record<string, string> = { leader: 'Leader', research: 'Research', designer: 'Designer' };
+const workflowAgents: Record<string, string> = { leader: 'Leader', research: 'Research', designer: 'Designer', developer: 'Developer' };
 const workflowBlocks: Record<string, string> = {
   usage_limited: 'Hết quota', chatgpt_login_required: 'Cần đăng nhập',
   worker_offline: 'Worker ngoại tuyến', account_disabled: 'Tài khoản đã tắt',
@@ -304,6 +308,7 @@ function PipelineView({ project, path }: { project: Project; path: string }) {
       {data?.stages.length === 0 && project.mode !== 'manual' &&
         <Button variant="primary" disabled={action} onClick={() => void submit('start')}>Bắt đầu lập kế hoạch</Button>}
       {designReady && <Button variant="primary" asChild><a href={previewLink(project.id)}>Xem mockup thiết kế</a></Button>}
+      <Button asChild><a href={workspaceLink(project.id, 'files')}>Developer Workspace</a></Button>
     </PageHeader>
     <ProjectNav id={project.id} current="pipeline" />
     {error && <p role="alert" className="mb-4">{error}</p>}
@@ -422,7 +427,10 @@ function PreviewView({ project, path }: { project: Project; path: string }) {
         <Button variant="primary" disabled={pending} onClick={() => void submit('design-approval', { version: data.version })}>
           Duyệt thiết kế
         </Button>}
-      {data?.approved && <span className="badge green" role="status">Đã duyệt thiết kế</span>}
+      {data?.approved && <>
+        <span className="badge green" role="status">Đã duyệt thiết kế</span>
+        <Button variant="primary" asChild><a href={workspaceLink(project.id, 'files')}>Mở Developer Workspace</a></Button>
+      </>}
     </PageHeader>
     <ProjectNav id={project.id} current="preview" />
     {error && <p role="alert" className="mb-4">{error}</p>}
@@ -441,6 +449,134 @@ function PreviewView({ project, path }: { project: Project; path: string }) {
           data.designReady ? 'Tạo mockup để xem bố cục từ đề xuất thiết kế.' : 'Chờ Designer hoàn tất đề xuất.'}</Empty>
       </Panel>}
   </>;
+}
+
+type WorkRoute = 'files' | 'source' | 'git' | 'preview';
+type WorkArtifact = { version: string; commit: string; diff: string; files: Record<string, string>; preview: string; build: string };
+type WorkData = {
+  kind: string; canStart: boolean; state?: string; review?: string; taskId?: string;
+  history: { version: string; commit: string; step: number }[]; artifact?: WorkArtifact;
+};
+
+export function DeveloperWorkspace({ route }: { route: WorkRoute }) {
+  const id = useHashID();
+  return id ? <SelectedDeveloperWorkspace key={id + route} id={id} route={route} /> : <>
+    <PageHeader title={titles[route]} description="Chọn dự án để mở Developer Workspace." />
+    <RouteButton to="projects">Danh sách dự án</RouteButton>
+  </>;
+}
+
+function SelectedDeveloperWorkspace({ id, route }: { id: string; route: WorkRoute }) {
+  const project = useProjects<Project>(`/${encodeURIComponent(id)}`);
+  return project.data ? <DeveloperView project={project.data} route={route} /> :
+    <LoadStatus error={project.error} reload={project.reload} />;
+}
+
+function DeveloperView({ project, route }: { project: Project; route: WorkRoute }) {
+  const [version, setVersion] = useState('');
+  const [selectedFile, setSelectedFile] = useState('index.html');
+  const [device, setDevice] = useState<PreviewDevice>('desktop');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const path = `/${encodeURIComponent(project.id)}/developer`;
+  const query = useProjects<WorkData>(version ? `${path}?version=${encodeURIComponent(version)}` : path, 4000);
+  const data = query.data;
+  const artifact = data?.artifact;
+  async function submit(action: 'start' | 'review', payload: object = {}) {
+    if (pending) return;
+    setPending(true);
+    setError('');
+    try {
+      await requestProject(`${path}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Xom-Request': '1' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(8000),
+      });
+      setFeedback('');
+      query.reload();
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+  const file = artifact && (selectedFile in artifact.files ? selectedFile : 'index.html');
+  return <>
+    <PageHeader title={titles[route]} description={project.name}>
+      <Button asChild><a href={pipelineLink(project.id)}>Pipeline</a></Button>
+      {data?.canStart && <Button variant="primary" disabled={pending} onClick={() => void submit('start')}>Bắt đầu triển khai</Button>}
+    </PageHeader>
+    <nav className="filters" aria-label="Developer Workspace">
+      {([['files', 'Files'], ['source', 'Source'], ['git', 'Git'], ['preview', 'Product Preview']] as const).map(([to, label]) =>
+        <Button asChild key={to} variant={route === to ? 'primary' : 'default'}>
+          <a href={workspaceLink(project.id, to)} aria-current={route === to ? 'page' : undefined}>{label}</a>
+        </Button>)}
+    </nav>
+    {error && <p className="mb-4" role="alert">{error}</p>}
+    {!data ? <LoadStatus error={query.error} reload={query.reload} /> :
+      <div className="stack">
+        {data.taskId && <Panel title="Tiến độ Developer" action={
+          <Button asChild><a href={taskLink(data.taskId)}>Chi tiết task</a></Button>}>
+          <p>{workflowLabels[data.state ?? ''] ?? data.state} {data.review === 'approved' ? '· Sẵn sàng bàn giao QA' : ''}</p>
+        </Panel>}
+        {!artifact ? <Empty>{data.canStart ? 'Bắt đầu để tạo source và bản build đầu tiên.' :
+          data.kind !== 'idea' ? 'Dự án cần luồng nhập repository có Owner duyệt. Chưa có bản import.' :
+          data.taskId ? 'Chờ Developer tạo bản build.' : 'Chờ Owner duyệt mockup.'}</Empty> : <>
+          <label className="field"><span>Phiên bản artifact</span>
+            <select value={version} onChange={event => setVersion(event.target.value)}>
+              <option value="">Mới nhất</option>
+              {data.history.map(item => <option value={item.version} key={item.version}>{item.commit.slice(0, 12)}</option>)}
+            </select>
+          </label>
+          {(route === 'files' || route === 'source') && <div className="card split-files">
+            <aside className="tree"><h2>Source</h2>
+              {Object.keys(artifact.files).map(name => <button className={file === name ? 'active' : ''} key={name}
+                type="button" aria-pressed={file === name} onClick={() => setSelectedFile(name)}>{name}</button>)}
+            </aside>
+            <div className="codepane"><h2 className="mb-2">{file}</h2><pre tabIndex={0}>{file && artifact.files[file]}</pre></div>
+          </div>}
+          {route === 'git' && <Panel title="Git Changes">
+            <p className="mono mb-2 break-all">{artifact.commit}</p>
+            <pre className="card pad overflow-auto max-h-96" tabIndex={0}>{artifact.diff || 'Không có thay đổi tệp.'}</pre>
+          </Panel>}
+          {route === 'preview' && <Panel title="Bản build tĩnh">
+            <div className="filters" role="group" aria-label="Kích thước thiết bị">
+              {devices.map(option => <Button key={option.id} aria-pressed={device === option.id}
+                variant={device === option.id ? 'primary' : 'default'} onClick={() => setDevice(option.id)}>{option.label}</Button>)}
+            </div>
+            <div className="preview-shell">
+              <iframe title="Preview bản build" sandbox="" referrerPolicy="no-referrer" className="build-frame" data-device={device} srcDoc={artifact.preview} />
+            </div>
+          </Panel>}
+          <div className="grid two">
+            <Panel title="Artifact"><code className="break-all">{artifact.version}</code></Panel>
+            <Panel title="Build Logs"><p>{artifact.build}</p></Panel>
+          </div>
+          {route === 'preview' && data.review === 'pending' && <Panel title="Owner duyệt bản build">
+            <form className="form" onSubmit={event => {
+              event.preventDefault();
+              if (feedback.trim()) void submit('review', { version: artifact.version, decision: 'changes_requested', feedback });
+            }}>
+              <label className="field"><span>Phản hồi chỉnh sửa</span>
+                <textarea value={feedback} rows={3} maxLength={500} onChange={event => setFeedback(event.target.value)} />
+              </label>
+              <div className="actions">
+                <Button variant="primary" disabled={pending} onClick={() =>
+                  void submit('review', { version: artifact.version, decision: 'approved' })}>Duyệt bản build</Button>
+                <Button type="submit" disabled={pending || !feedback.trim()}>Yêu cầu chỉnh sửa</Button>
+              </div>
+            </form>
+          </Panel>}
+        </>}
+      </div>}
+  </>;
+}
+
+export function PreviewRoute() {
+  const view = useHashID('view');
+  return view === 'product' ? <DeveloperWorkspace route="preview" /> : <ProjectPreview />;
 }
 
 export function ProjectTasksRoute() {

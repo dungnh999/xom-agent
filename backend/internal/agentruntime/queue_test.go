@@ -27,7 +27,7 @@ func (w *fakeNative) Call(_ context.Context, input workerrpc.Request) (workerrpc
 	switch input.Action {
 	case "account":
 		return workerrpc.Result{Auth: "authenticated", SandboxReady: true, Busy: w.quotaRefreshing, QuotaRefreshing: w.quotaRefreshing}, nil
-	case "start":
+	case "start", "develop":
 		w.lastStart = input
 		if !exists {
 			w.starts++

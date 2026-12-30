@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"xom-agent/internal/workerrpc"
+	"xom-agent/internal/workspace"
 )
 
 const active = "state IN ('dispatching','running','cancelling')"
@@ -45,7 +46,10 @@ func (s *Service) step(ctx context.Context) error {
 	switch task.State {
 	case "dispatching":
 		input.Action, input.Instruction, input.Prompt, input.Timeout = "start", task.instruction, task.Prompt, task.timeout
-		if (task.workflowStep == planStep || task.workflowStep == mockupStep) && input.Timeout == defaultTaskTimeoutSeconds {
+		if task.workflowStep >= developerStep {
+			input.Action = "develop"
+		}
+		if (task.workflowStep == planStep || task.workflowStep == mockupStep || input.Action == "develop") && input.Timeout == defaultTaskTimeoutSeconds {
 			input.Timeout = workerrpc.MaxTaskTimeoutSeconds
 		}
 	case "cancelling":
@@ -59,7 +63,7 @@ func (s *Service) step(ctx context.Context) error {
 		case "sandbox_required":
 			return s.transition(ctx, task, "paused", result.Code, "")
 		case "invalid_request":
-			if input.Action == "start" {
+			if input.Action == "start" || input.Action == "develop" {
 				return s.transition(ctx, task, "failed", "worker_rejected_request", "")
 			}
 		case "job_not_found":
@@ -116,13 +120,23 @@ func (s *Service) claim(ctx context.Context) (Task, error) {
 				SELECT 1 FROM workflow_plan_review review
 				WHERE review.task_id=previous.id AND review.run_id=previous.run_id AND review.decision='approved'
 			  ))
+			  AND (runtime_task.workflow_step<? OR EXISTS (
+				SELECT 1 FROM workflow_design_approval approved
+				JOIN runtime_task mockup ON mockup.run_id=approved.mockup_run_id
+				WHERE approved.project_id=runtime_task.project_id AND mockup.workflow_step=? AND mockup.state='passed'
+			  ))
 		))
 		ORDER BY rowid LIMIT 1
-	`, designStep))
+	`, designStep, developerStep, mockupStep))
 	if err != nil {
 		return Task{}, err
 	}
-	if task.workflowStep > 0 && task.workflowStep != mockupStep {
+	if task.workflowStep >= developerStep {
+		task.Prompt, err = developerPrompt(ctx, tx, task)
+		if err != nil {
+			return Task{}, err
+		}
+	} else if task.workflowStep > 0 && task.workflowStep != mockupStep {
 		task.Prompt, err = workflowPrompt(ctx, tx, task)
 		if err != nil {
 			return Task{}, err
@@ -154,6 +168,21 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
+	if state == "passed" && task.workflowStep >= developerStep {
+		// A stale response cannot publish a checkpoint for a cancelled/retried run.
+		var current bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM runtime_task WHERE id=? AND run_id=? AND state=?)",
+			task.ID, task.runID, task.State).Scan(&current); err != nil || !current {
+			return err
+		}
+		if _, err := workspace.Parse(output); err != nil {
+			state, code, output = "failed", "invalid_static_source", ""
+		} else if err := s.saveCheckpoint(ctx, tx, task, output, now); err != nil {
+			state, code, output = "failed", "static_build_failed", ""
+		} else {
+			output = workspace.BuildReport
+		}
+	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE runtime_task SET state=?,code=?,output=?,updated_at=? WHERE id=? AND state=? AND run_id=?
 	`, state, code, output, now, task.ID, task.State, task.runID)

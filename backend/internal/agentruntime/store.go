@@ -37,9 +37,10 @@ type caller interface {
 }
 
 type Service struct {
-	db      *sql.DB
-	workers map[string]caller
-	wake    chan struct{}
+	WorkspaceRoot string
+	db            *sql.DB
+	workers       map[string]caller
+	wake          chan struct{}
 }
 
 type Agent struct {

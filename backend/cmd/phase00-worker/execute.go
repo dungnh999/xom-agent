@@ -88,6 +88,11 @@ func (w *worker) execute(ctx context.Context, job phase00.Result) (string, bool)
 		if err != nil || string(output) != "phase00" || !errors.Is(otherErr, os.ErrNotExist) {
 			return "workspace_isolation_failed", true
 		}
+		staticCode, contained, _ := w.buildStatic(ctx, job.ID, fixture,
+			`{"index.html":"<!doctype html><html><body><h1>Sandbox fixture</h1></body></html>"}`)
+		if staticCode != "ok" {
+			return staticCode, contained
+		}
 		return "ok", true
 	case "probe-timeout", "probe-cancel":
 		probe := run(workspace, "sandbox", "-c", `sandbox_mode="read-only"`, "--",

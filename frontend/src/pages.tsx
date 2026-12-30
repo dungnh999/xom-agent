@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Activity, FolderOpen, Plus, RefreshCw } from 'lucide-react';
+import { Activity, Plus, RefreshCw } from 'lucide-react';
 import { Brand, NasResources, ThemeSelect, type Theme } from './components/app-shell';
 import { Button } from './components/ui/button';
 import { readAudit, signIn, type AuditEvent, type Owner, type OwnerSession } from './owner-api';
 import { dashboardStats, titles, type Route } from './routes';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { Accounts, AgentDetail, Agents, LiveLogs, TaskDetail } from './runtime-pages';
-import { ProjectCreate, ProjectDetail, ProjectPipeline, ProjectPreview, Projects, ProjectTasksRoute } from './project-pages';
+import { DeveloperWorkspace, PreviewRoute, ProjectCreate, ProjectDetail, ProjectPipeline, Projects, ProjectTasksRoute } from './project-pages';
 
 type Health = 'loading' | 'online' | 'offline' | 'error';
 
@@ -161,7 +161,6 @@ function Settings({ theme, setTheme, owner }: ThemeProps & { owner: Owner }) {
 
 const pendingLayouts = {
   chat: ['Conversation', 'Thành viên dự án'],
-  git: ['Commit history', 'Changes'],
   approvals: ['Yêu cầu phê duyệt'],
   'approval-detail': ['Bản nghiệm thu', 'Quyết định', 'Thông tin'],
   notifications: ['Thông báo công việc'],
@@ -300,21 +299,11 @@ export function WorkspacePage({ route, theme, setTheme, health, owner }: ThemePr
     case 'task-detail': return <TaskDetail />;
     case 'agents': return <Agents />;
     case 'agent-detail': return <AgentDetail />;
-    case 'preview': return <ProjectPreview />;
+    case 'preview': return <PreviewRoute />;
     case 'projects': return <Projects />;
     case 'files':
-    case 'source': return (
-      <>
-        <PageHeader title={titles[route]} description="Tệp và mã nguồn trong workspace.">
-          <RouteButton to="git">Git history</RouteButton>
-          <RouteButton to={route === 'files' ? 'source' : 'files'}>{route === 'files' ? 'Source viewer' : 'File Explorer'}</RouteButton>
-        </PageHeader>
-        <div className="card split-files">
-          <aside className="tree"><h2><FolderOpen className="icon" /> Workspace</h2><p className="muted">Chưa có workspace</p></aside>
-          <div className="pad"><Empty>Chưa chọn tệp</Empty></div>
-        </div>
-      </>
-    );
+    case 'source':
+    case 'git': return <DeveloperWorkspace route={route} />;
     case 'logs': return <LiveLogs />;
     default: return <PendingLayout route={route} />;
   }

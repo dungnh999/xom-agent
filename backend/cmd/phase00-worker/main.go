@@ -44,6 +44,12 @@ type worker struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "write-static-workspace" && os.Getuid() != 0 && os.Geteuid() != 0 {
+		if err := writeStaticWorkspace(); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := serve(); err != nil {
 		slog.Error("phase00 worker startup failed", "error", err)
 		os.Exit(1)

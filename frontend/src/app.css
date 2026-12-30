@@ -34,6 +34,15 @@
 .panel-min { min-height: 200px; }
 .placeholder-terminal { min-height: 330px; }
 .account-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr)); align-items: start; }
+.build-frame {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    height: min(75vh, 760px);
+    width: min(100%, 1100px);
+}
+.build-frame[data-device="tablet"] { width: min(100%, 768px); }
+.build-frame[data-device="mobile"] { width: min(100%, 390px); }
 .preview-shell:has(.mockup-page) { grid-template-columns: minmax(0, 1fr); }
 
 .mockup-page {

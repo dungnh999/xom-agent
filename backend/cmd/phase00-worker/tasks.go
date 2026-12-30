@@ -30,7 +30,7 @@ func (w *worker) handleRuntime(resp http.ResponseWriter, req *http.Request) {
 		reply(http.StatusUnsupportedMediaType, workerrpc.Result{Code: "expected_json"})
 		return
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(resp, req.Body, 80<<10))
+	decoder := json.NewDecoder(http.MaxBytesReader(resp, req.Body, 2<<20))
 	decoder.DisallowUnknownFields()
 	var input workerrpc.Request
 	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || !input.Valid() {
@@ -234,10 +234,17 @@ func (w *worker) executeTask(ctx context.Context, input workerrpc.Request) (stri
 	defer os.RemoveAll(dir)
 	prompt := "Work within this assigned role. Respond with a text deliverable. Do not use tools, read files, run commands, or deploy.\n\nRole instruction:\n" +
 		input.Instruction + "\n\nOwner task:\n" + input.Prompt
+	if input.Action == "develop" {
+		prompt = "Return only the JSON static file bundle requested below. Use only the supplied project data. Do not use tools, read files, run commands, or deploy.\n\nRole instruction:\n" +
+			input.Instruction + "\n\nOwner task:\n" + input.Prompt
+	}
 	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
 		"--web-search", "disabled", "--disable", "shell_tool", "--disable", "multi_agent", "--disable", "multi_agent_v2",
 		"--disable", "external_agent_memory_import", "--sandbox", "read-only", "--no-subagents", "--no-read-memories",
 		"-c", `model_provider="openai"`, "-c", `approval_policy="never"`, "-"}
+	if input.Action == "develop" {
+		args = append(args[:len(args)-1], "--disable", "unified_exec", "--disable", "skill_mcp_dependency_install", "-")
+	}
 	result := w.codexInput(ctx, input.ID, dir, prompt, args)
 	if result.code != "ok" {
 		if result.contained && result.code == "process_failed" &&
@@ -255,6 +262,9 @@ func (w *worker) executeTask(ctx context.Context, input workerrpc.Request) (stri
 	}
 	if len(message) > workerrpc.ResultLimit {
 		return "output_limit", true, ""
+	}
+	if input.Action == "develop" {
+		return w.buildStatic(ctx, input.ID, dir, message)
 	}
 	return "ok", true, message
 }
