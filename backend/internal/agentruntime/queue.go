@@ -12,6 +12,9 @@ import (
 const active = "state IN ('dispatching','running','cancelling')"
 
 func (s *Service) Run(ctx context.Context) {
+	monitorDone := make(chan struct{})
+	go func() { defer close(monitorDone); s.monitorAccounts(ctx) }()
+	defer func() { <-monitorDone }()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -50,7 +53,7 @@ func (s *Service) step(ctx context.Context) error {
 	default:
 		input.Action = "status"
 	}
-	result, err := s.worker.Call(ctx, input)
+	result, err := s.callWorker(ctx, task.AccountID, input)
 	if err != nil {
 		switch result.Code {
 		case "sandbox_required":
@@ -100,7 +103,10 @@ func (s *Service) claim(ctx context.Context) (Task, error) {
 	defer tx.Rollback()
 	task, err := scanTask(tx.QueryRowContext(ctx, taskQuery+`
 		WHERE state='queued'
-		AND NOT EXISTS (SELECT 1 FROM runtime_task WHERE state IN ('dispatching','running','cancelling','paused'))
+		AND NOT EXISTS (SELECT 1 FROM runtime_task WHERE state IN ('dispatching','running','cancelling')
+			OR (state='paused' AND code NOT IN ('usage_limited','chatgpt_login_required')))
+		AND EXISTS (SELECT 1 FROM runtime_account account WHERE account.id=runtime_task.account_id
+			AND account.enabled=1 AND account.blocked='' AND account.offline=0)
 		AND EXISTS (SELECT 1 FROM runtime_agent a WHERE a.id=runtime_task.agent_id AND a.enabled=1)
 		AND (workflow_step IS NULL OR workflow_step=1 OR EXISTS (
 			SELECT 1 FROM runtime_task previous
@@ -161,6 +167,18 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 	if err := record(ctx, tx, task.ID, state, code, now); err != nil {
 		return err
 	}
+	if state == "paused" && (code == "usage_limited" || code == "chatgpt_login_required") {
+		if _, err := tx.ExecContext(ctx, "UPDATE runtime_account SET blocked=?,last_error=?,hold_version=hold_version+1 WHERE id=?", code, code, task.AccountID); err != nil {
+			return err
+		}
+		if err := auditAccount(ctx, tx, task.AccountID, "account_paused", code, task.ID); err != nil {
+			return err
+		}
+	} else if code != "" && code != "ok" && state != "cancelled" {
+		if _, err := tx.ExecContext(ctx, "UPDATE runtime_account SET last_error=? WHERE id=?", code, task.AccountID); err != nil {
+			return err
+		}
+	}
 	if state == "passed" && task.workflowStep == designStep {
 		if _, err := tx.ExecContext(ctx, "UPDATE project SET status='design_ready' WHERE id=?", task.ProjectID); err != nil {
 			return err
@@ -170,6 +188,19 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 }
 
 func (s *Service) changeTask(ctx context.Context, id string, retry bool) error {
+	return s.changeTaskAccount(ctx, id, retry, "")
+}
+
+func (s *Service) changeTaskAccount(ctx context.Context, id string, retry bool, alternate string) error {
+	if alternate != "" {
+		if !validAccount(alternate) || !retry {
+			return errInvalid
+		}
+		info, err := s.callWorker(ctx, alternate, workerrpc.Request{Action: "account"})
+		if err != nil || info.Auth != "authenticated" || !info.SandboxReady || info.Busy {
+			return errState
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -192,14 +223,40 @@ func (s *Service) changeTask(ctx context.Context, id string, retry bool) error {
 		if !enabled {
 			return errState
 		}
+		account := task.AccountID
+		if alternate != "" {
+			var assigned, blocked string
+			if err := tx.QueryRowContext(ctx, `
+				SELECT COALESCE((SELECT account_id FROM project WHERE id=?),agent.account_id), original.blocked
+				FROM runtime_agent agent JOIN runtime_account original ON original.id=? WHERE agent.id=?
+			`, task.ProjectID, task.AccountID, task.AgentID).Scan(&assigned, &blocked); err != nil {
+				return err
+			}
+			if task.State != "failed" || task.Code != "worker_interrupted" || blocked != "" ||
+				alternate != assigned || alternate == task.AccountID {
+				return errState
+			}
+			account = alternate
+		}
+		var available bool
+		if err := tx.QueryRowContext(ctx, "SELECT enabled=1 AND blocked='' FROM runtime_account WHERE id=?", account).Scan(&available); err != nil {
+			return err
+		}
+		if !available {
+			return errState
+		}
 		if task.State != "paused" {
 			if err := requireQueueSpace(ctx, tx, 1); err != nil {
 				return err
 			}
 		}
 		state, code = "queued", ""
-		_, err = tx.ExecContext(ctx, "UPDATE runtime_task SET state=?, code='', output='', attempt=attempt+1, run_id=?, updated_at=? WHERE id=?",
-			state, randomID(), now, id)
+		_, err = tx.ExecContext(ctx, "UPDATE runtime_task SET state=?, code='', output='', attempt=attempt+1, run_id=?, updated_at=?,account_id=? WHERE id=?",
+			state, randomID(), now, account, id)
+		if err == nil && alternate != "" {
+			err = auditAccount(ctx, tx, task.AccountID, "task_failover", "worker_interrupted", task.ID)
+			code = "task_failover"
+		}
 	} else {
 		switch task.State {
 		case "queued", "paused":

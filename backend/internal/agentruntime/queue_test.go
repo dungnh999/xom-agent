@@ -15,11 +15,17 @@ type fakeNative struct {
 	starts    int
 	dropStart bool
 	lastStart workerrpc.Request
+	offline   bool
 }
 
 func (w *fakeNative) Call(_ context.Context, input workerrpc.Request) (workerrpc.Result, error) {
+	if w.offline {
+		return workerrpc.Result{}, errors.New("worker disconnected")
+	}
 	result, exists := w.results[input.ID]
 	switch input.Action {
+	case "account":
+		return workerrpc.Result{Auth: "authenticated", SandboxReady: true}, nil
 	case "start":
 		w.lastStart = input
 		if !exists {
@@ -43,14 +49,14 @@ func (w *fakeNative) Call(_ context.Context, input workerrpc.Request) (workerrpc
 	return result, nil
 }
 
-func openRuntime(t *testing.T, path string, worker caller) (*Service, func()) {
+func openRuntime(t *testing.T, path string, worker caller, second ...caller) (*Service, func()) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := storage.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(ctx, db, worker)
+	s, err := New(ctx, db, worker, second...)
 	if err != nil {
 		db.Close()
 		t.Fatal(err)
@@ -133,7 +139,14 @@ func TestQuotaPausesQueueUntilOwnerRetry(t *testing.T) {
 	worker.results[first.runID] = workerrpc.Result{ID: first.runID, State: "failed", Code: "usage_limited"}
 	stepTest(t, s, first, "paused")
 	stepTest(t, s, second, "queued")
-	if err := s.changeTask(ctx, first.ID, true); err != nil {
+	if err := s.changeTask(ctx, first.ID, true); !errors.Is(err, errState) {
+		t.Fatalf("quota retry should require account recovery: %v", err)
+	}
+	view, err := s.account(ctx, "01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.resumeAccount(ctx, "01", true, view.HoldVersion); err != nil {
 		t.Fatal(err)
 	}
 	retried := stepTest(t, s, first, "running")

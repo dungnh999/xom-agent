@@ -106,23 +106,103 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 			}
 		})
 	}
-	read("account", func(w http.ResponseWriter, r *http.Request) {
-		info, err := s.worker.Call(r.Context(), workerrpc.Request{Action: "account"})
-		if err != nil {
-			info.Auth = "unavailable"
+	write("POST", "tasks/{id}/failover", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			AccountID string `json:"accountId"`
 		}
-		respond(w, http.StatusOK, info, nil)
+		if !decode(w, r, &input) {
+			return
+		}
+		if !validAccount(input.AccountID) {
+			respond(w, 0, nil, errInvalid)
+			return
+		}
+		respond(w, http.StatusNoContent, nil, s.changeTaskAccount(r.Context(), r.PathValue("id"), true, input.AccountID))
 	})
-	write("POST", "account/check", func(w http.ResponseWriter, r *http.Request) {
+	read("accounts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !validAccount(id) {
+			respond(w, 0, nil, errMissing)
+			return
+		}
+		view, err := s.account(r.Context(), id)
+		respond(w, http.StatusOK, view, err)
+	})
+	write("POST", "accounts/{id}/check", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !validAccount(id) {
+			respond(w, 0, nil, errMissing)
+			return
+		}
 		if !decode(w, r, new(struct{})) {
 			return
 		}
-		info, err := s.worker.Call(r.Context(), workerrpc.Request{Action: "check"})
+		ctx := r.Context()
+		var enabled bool
+		if err := s.db.QueryRowContext(ctx, "SELECT enabled FROM runtime_account WHERE id=?", id).Scan(&enabled); err != nil || !enabled {
+			if err == nil {
+				err = errState
+			}
+			respond(w, 0, nil, err)
+			return
+		}
+		info, err := s.callWorker(ctx, id, workerrpc.Request{Action: "check"})
 		if err != nil && info.Code == "busy" {
 			err = errState
 		}
+		if err == nil {
+			_, err = s.db.ExecContext(ctx, `INSERT INTO runtime_activity (account_id,state,code,occurred_at)
+				VALUES (?, 'account_check_requested', '', ?)`, id, time.Now().Unix())
+		}
 		respond(w, http.StatusAccepted, info, err)
 	})
+	write("PUT", "accounts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !validAccount(id) {
+			respond(w, 0, nil, errMissing)
+			return
+		}
+		var input struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.Enabled == nil {
+			respond(w, 0, nil, errInvalid)
+			return
+		}
+		respond(w, http.StatusNoContent, nil, s.setAccountEnabled(r.Context(), id, *input.Enabled))
+	})
+	write("POST", "accounts/{id}/resume", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !validAccount(id) {
+			respond(w, 0, nil, errMissing)
+			return
+		}
+		var input struct {
+			Confirmed   bool  `json:"confirmed"`
+			HoldVersion int64 `json:"holdVersion"`
+		}
+		if decode(w, r, &input) {
+			respond(w, http.StatusNoContent, nil, s.resumeAccount(r.Context(), id, input.Confirmed, input.HoldVersion))
+		}
+	})
+	for _, subject := range []string{"agent", "project"} {
+		write("PUT", subject+"s/{id}/account", func(w http.ResponseWriter, r *http.Request) {
+			var input struct {
+				AccountID *string `json:"accountId"`
+			}
+			if !decode(w, r, &input) {
+				return
+			}
+			if input.AccountID == nil {
+				respond(w, 0, nil, errInvalid)
+				return
+			}
+			respond(w, http.StatusNoContent, nil, s.assignAccount(r.Context(), subject, r.PathValue("id"), *input.AccountID))
+		})
+	}
 	read("events", func(w http.ResponseWriter, r *http.Request) { s.stream(w, r, owner) })
 }
 
@@ -172,7 +252,7 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, owner *auth.Ser
 			return
 		}
 	} else if err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE((SELECT id-1 FROM runtime_event ORDER BY id DESC LIMIT 1 OFFSET 49), 0)
+		SELECT COALESCE((SELECT id-1 FROM runtime_activity ORDER BY id DESC LIMIT 1 OFFSET 49), 0)
 	`).Scan(&after); err != nil {
 		respond(w, http.StatusServiceUnavailable, nil, err)
 		return
@@ -223,7 +303,7 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, owner *auth.Ser
 }
 
 func (s *Service) eventsAfter(ctx context.Context, after int64) ([]Event, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,task_id,state,code,occurred_at FROM runtime_event WHERE id>? ORDER BY id LIMIT 100", after)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,COALESCE(task_id,''),state,code,occurred_at,account_id,subject FROM runtime_activity WHERE id>? ORDER BY id LIMIT 100", after)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +311,7 @@ func (s *Service) eventsAfter(ctx context.Context, after int64) ([]Event, error)
 	var events []Event
 	for rows.Next() {
 		var event Event
-		if err := rows.Scan(&event.ID, &event.TaskID, &event.State, &event.Code, &event.OccurredAt); err != nil {
+		if err := rows.Scan(&event.ID, &event.TaskID, &event.State, &event.Code, &event.OccurredAt, &event.AccountID, &event.Subject); err != nil {
 			return nil, err
 		}
 		events = append(events, event)

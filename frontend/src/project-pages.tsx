@@ -4,7 +4,7 @@ import { Button } from './components/ui/button';
 import { DesignMockup, type Mockup, type PreviewDevice } from './design-mockup';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { projectLink, projectTasksLink, useHashID } from './route-state';
-import { Tasks } from './runtime-pages';
+import { AccountAssignment, Tasks } from './runtime-pages';
 import { titles } from './routes';
 
 const kinds = {
@@ -16,7 +16,7 @@ const modes = { semi_auto: 'Semi-auto', manual: 'Manual', auto_build: 'Auto buil
 type Summary = {
   id: string; name: string; kind: keyof typeof kinds; status: string; createdAt: number;
 };
-type Project = Summary & { mode: keyof typeof modes; referenceUrl: string; requirements: string };
+type Project = Summary & { mode: keyof typeof modes; referenceUrl: string; requirements: string; accountId?: string };
 type Page = { items: Summary[]; next?: string };
 const created = (value: number) => new Date(value * 1000).toLocaleString('vi-VN');
 
@@ -204,6 +204,9 @@ function SelectedProject({ id }: { id: string }) {
         </div>
         <div className="stack">
           <Panel title="Tiến độ dự án"><Status value={p.status} /></Panel>
+          <Panel title="Tài khoản dự án">
+            <AccountAssignment path={`projects/${encodeURIComponent(p.id)}/account`} initial={p.accountId ?? ''} inherit />
+          </Panel>
           <Panel title="Pipeline (Workflow)">
             <Button asChild><a href={pipelineLink(p.id)}>Mở Pipeline</a></Button>
           </Panel>
@@ -236,7 +239,7 @@ function ProjectNav({ id, current }: { id: string; current: 'overview' | 'pipeli
 }
 
 type Workflow = {
-  stages: { step: number; id: string; agentId: string; title: string; state: string }[];
+  stages: { step: number; id: string; agentId: string; title: string; state: string; accountId: string; blockReason?: string }[];
   plan: { state: 'waiting' | 'pending' | 'approved'; version?: string; output?: string };
 };
 
@@ -245,6 +248,10 @@ const workflowLabels: Record<string, string> = {
   failed: 'Thất bại', timed_out: 'Quá thời hạn', paused: 'Tạm dừng', cancelling: 'Đang hủy', cancelled: 'Đã hủy',
 };
 const workflowAgents: Record<string, string> = { leader: 'Leader', research: 'Research', designer: 'Designer' };
+const workflowBlocks: Record<string, string> = {
+  usage_limited: 'Hết quota', chatgpt_login_required: 'Cần đăng nhập',
+  worker_offline: 'Worker ngoại tuyến', account_disabled: 'Tài khoản đã tắt',
+};
 
 export function ProjectPipeline() {
   const id = useHashID();
@@ -315,7 +322,10 @@ function PipelineView({ project, path }: { project: Project; path: string }) {
                   ['dispatching', 'running'].includes(stage.state) ? 'running' : 'waiting';
                 return <li key={stage.id} className={`stage ${flavor} flex-wrap`}>
                   <div className="list-body"><a href={taskLink(stage.id)}><strong>{stage.title}</strong></a>
-                    <small>{workflowAgents[stage.agentId] ?? stage.agentId}</small></div>
+                    <small>{workflowAgents[stage.agentId] ?? stage.agentId} · Account {stage.accountId}</small>
+                    {stage.blockReason && <small className="amber">{workflowBlocks[stage.blockReason] ?? stage.blockReason}
+                      {' · '}<a className="underline" href="#accounts">AI Accounts</a></small>}
+                  </div>
                   <span className={`badge ${flavor === 'done' ? 'green' : flavor === 'running' ? 'purple' : ''}`}>{status}</span>
                 </li>;
               })}

@@ -60,7 +60,7 @@ func run() error {
 		return err
 	}
 	defer db.Close()
-	runtime, err := agentruntime.New(startup, db, workerrpc.NewClient())
+	runtime, err := agentruntime.New(startup, db, workerrpc.NewClient("01"), workerrpc.NewClient("02"))
 	cancelStartup()
 	if err != nil {
 		return err

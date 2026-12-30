@@ -37,9 +37,9 @@ type caller interface {
 }
 
 type Service struct {
-	db     *sql.DB
-	worker caller
-	wake   chan struct{}
+	db      *sql.DB
+	workers map[string]caller
+	wake    chan struct{}
 }
 
 type Agent struct {
@@ -48,11 +48,13 @@ type Agent struct {
 	Instruction string `json:"instruction"`
 	Enabled     bool   `json:"enabled"`
 	Timeout     int    `json:"timeout"`
+	AccountID   string `json:"accountId"`
 }
 
 type Summary struct {
 	ID        string `json:"id"`
 	ProjectID string `json:"projectId,omitempty"`
+	AccountID string `json:"accountId"`
 	AgentID   string `json:"agentId"`
 	Title     string `json:"title"`
 	State     string `json:"state"`
@@ -78,9 +80,11 @@ type Event struct {
 	State      string `json:"state"`
 	Code       string `json:"code"`
 	OccurredAt int64  `json:"occurredAt"`
+	AccountID  string `json:"accountId"`
+	Subject    string `json:"subject,omitempty"`
 }
 
-func New(ctx context.Context, db *sql.DB, worker caller) (*Service, error) {
+func New(ctx context.Context, db *sql.DB, first caller, second ...caller) (*Service, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -91,7 +95,7 @@ func New(ctx context.Context, db *sql.DB, worker caller) (*Service, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO runtime_agent VALUES (?, ?, ?, 1, ?) ON CONFLICT(id) DO NOTHING`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runtime_agent (id,name,instruction,enabled,timeout) VALUES (?, ?, ?, 1, ?) ON CONFLICT(id) DO NOTHING`,
 			role.id, role.name, strings.TrimSpace(string(instruction)), defaultTaskTimeoutSeconds); err != nil {
 			return nil, err
 		}
@@ -99,11 +103,15 @@ func New(ctx context.Context, db *sql.DB, worker caller) (*Service, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &Service{db: db, worker: worker, wake: make(chan struct{}, 1)}, nil
+	workers := map[string]caller{"01": first}
+	if len(second) > 0 {
+		workers["02"] = second[0]
+	}
+	return &Service{db: db, workers: workers, wake: make(chan struct{}, 1)}, nil
 }
 
 func (s *Service) agents(ctx context.Context) ([]Agent, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, name, instruction, enabled, timeout FROM runtime_agent ORDER BY rowid")
+	rows, err := s.db.QueryContext(ctx, "SELECT id, name, instruction, enabled, timeout, account_id FROM runtime_agent ORDER BY rowid")
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +119,7 @@ func (s *Service) agents(ctx context.Context) ([]Agent, error) {
 	list := make([]Agent, 0, len(roles))
 	for rows.Next() {
 		var a Agent
-		if err := rows.Scan(&a.ID, &a.Name, &a.Instruction, &a.Enabled, &a.Timeout); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Instruction, &a.Enabled, &a.Timeout, &a.AccountID); err != nil {
 			return nil, err
 		}
 		list = append(list, a)
@@ -144,7 +152,7 @@ func randomID() string {
 	return hex.EncodeToString(id)
 }
 
-const summaryColumns = "id, agent_id, title, state, code, attempt, created_at, updated_at, COALESCE(project_id, '')"
+const summaryColumns = "id, agent_id, title, state, code, attempt, created_at, updated_at, COALESCE(project_id, ''), account_id"
 
 type rowReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -186,7 +194,7 @@ func (s *Service) list(ctx context.Context, projectID string) ([]Summary, error)
 }
 
 func summaryFields(t *Summary) []any {
-	return []any{&t.ID, &t.AgentID, &t.Title, &t.State, &t.Code, &t.Attempt, &t.CreatedAt, &t.UpdatedAt, &t.ProjectID}
+	return []any{&t.ID, &t.AgentID, &t.Title, &t.State, &t.Code, &t.Attempt, &t.CreatedAt, &t.UpdatedAt, &t.ProjectID, &t.AccountID}
 }
 
 const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, timeout, COALESCE(workflow_step, 0) FROM runtime_task "
@@ -248,9 +256,11 @@ func requireQueueSpace(ctx context.Context, tx *sql.Tx, additional int) error {
 func insertTask(ctx context.Context, tx *sql.Tx, agentID, title, prompt, projectID string, step int) (string, error) {
 	id, now := randomID(), time.Now().Unix()
 	result, err := tx.ExecContext(ctx, `
-		INSERT INTO runtime_task (id, run_id, agent_id, title, prompt, instruction, timeout, state, created_at, updated_at, project_id, workflow_step)
-		SELECT ?, ?, id, ?, ?, instruction, timeout, 'queued', ?, ?, NULLIF(?, ''), NULLIF(?, 0) FROM runtime_agent WHERE id=? AND enabled=1
-	`, id, id, title, prompt, now, now, projectID, step, agentID)
+		INSERT INTO runtime_task (id, run_id, agent_id, title, prompt, instruction, timeout, state, created_at, updated_at, project_id, workflow_step, account_id)
+		SELECT ?, ?, id, ?, ?, instruction, timeout, 'queued', ?, ?, NULLIF(?, ''), NULLIF(?, 0),
+			COALESCE((SELECT account_id FROM project WHERE id=?), account_id)
+		FROM runtime_agent WHERE id=? AND enabled=1
+	`, id, id, title, prompt, now, now, projectID, step, projectID, agentID)
 	if err != nil {
 		return "", err
 	}

@@ -22,7 +22,7 @@ func (w *worker) handleRuntime(resp http.ResponseWriter, req *http.Request) {
 		resp.WriteHeader(status)
 		_ = json.NewEncoder(resp).Encode(result)
 	}
-	if w.account != "01" || req.Method != http.MethodPost || req.URL.RawQuery != "" {
+	if req.Method != http.MethodPost || req.URL.RawQuery != "" {
 		reply(http.StatusNotFound, workerrpc.Result{Code: "unknown_route"})
 		return
 	}
@@ -230,7 +230,7 @@ func (w *worker) executeTask(ctx context.Context, input workerrpc.Request) (stri
 		"-c", `model_provider="openai"`, "-c", `approval_policy="never"`, "-"}
 	result := w.codexInput(ctx, input.ID, dir, prompt, args)
 	if result.code != "ok" {
-		if result.contained && (result.code == "process_failed" || result.code == "usage_limited") &&
+		if result.contained && result.code == "process_failed" &&
 			limitedUsage(result.stdout, result.stderr) {
 			return "usage_limited", true, ""
 		}
@@ -250,8 +250,26 @@ func (w *worker) executeTask(ctx context.Context, input workerrpc.Request) (stri
 }
 
 func limitedUsage(stdout, stderr []byte) bool {
-	text := strings.ToLower(string(stdout) + "\n" + string(stderr))
-	return strings.Contains(text, "rate_limit") || strings.Contains(text, "usage_limit") ||
-		strings.Contains(text, "rate limit") || strings.Contains(text, "usage limit") ||
-		strings.Contains(text, "too many requests") || strings.Contains(text, "quota")
+	isLimit := func(message string) bool {
+		text := strings.ToLower(message)
+		return strings.Contains(text, "usage_limit_reached") || strings.Contains(text, "rate_limit_exceeded") ||
+			strings.Contains(text, "insufficient_quota") || strings.Contains(text, "you've hit your usage limit") ||
+			strings.Contains(text, "you have hit your usage limit") || strings.Contains(text, "rate limit reached") ||
+			strings.Contains(text, "too many requests") || strings.Contains(text, "quota exceeded")
+	}
+	for line := range strings.SplitSeq(string(stdout), "\n") {
+		var event struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+			Error   struct {
+				Message string `json:"message"`
+				Code    string `json:"code"`
+			} `json:"error"`
+		}
+		if json.Unmarshal([]byte(line), &event) == nil && (event.Type == "error" || event.Type == "turn.failed") &&
+			(isLimit(event.Message) || isLimit(event.Error.Message) || isLimit(event.Error.Code)) {
+			return true
+		}
+	}
+	return isLimit(string(stderr))
 }

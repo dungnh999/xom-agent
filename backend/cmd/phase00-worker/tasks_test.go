@@ -60,3 +60,12 @@ func TestWorkerRestartReconcilesInterruptedJob(t *testing.T) {
 		t.Fatal("worker did not reconcile a previous interrupted job")
 	}
 }
+
+func TestQuotaDetectionUsesErrorEvents(t *testing.T) {
+	if limitedUsage([]byte(`{"type":"item.completed","item":{"type":"agent_message","text":"rate_limit_exceeded"}}`), nil) {
+		t.Fatal("deliverable text must not change quota state")
+	}
+	if !limitedUsage([]byte(`{"type":"turn.failed","error":{"message":"You've hit your usage limit"}}`), nil) {
+		t.Fatal("quota failure was missed")
+	}
+}

@@ -25,11 +25,13 @@ var planningSteps = [...]struct{ agent, title, prompt string }{
 }
 
 type workflowStage struct {
-	Step    int    `json:"step"`
-	ID      string `json:"id"`
-	AgentID string `json:"agentId"`
-	Title   string `json:"title"`
-	State   string `json:"state"`
+	Step        int    `json:"step"`
+	ID          string `json:"id"`
+	AgentID     string `json:"agentId"`
+	Title       string `json:"title"`
+	State       string `json:"state"`
+	AccountID   string `json:"accountId"`
+	BlockReason string `json:"blockReason,omitempty"`
 }
 
 type planReview struct {
@@ -48,7 +50,11 @@ func (s *Service) workflow(ctx context.Context, projectID string) (workflowView,
 		return workflowView{}, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT workflow_step, id, agent_id, title, state,
+		SELECT workflow_step, id, agent_id, title, state, account_id,
+			CASE WHEN state IN ('queued','dispatching','running','cancelling','paused') THEN
+			  COALESCE((SELECT CASE WHEN enabled=0 THEN 'account_disabled' WHEN blocked<>'' THEN blocked
+			                        WHEN offline=1 THEN 'worker_offline' ELSE '' END
+			            FROM runtime_account WHERE id=runtime_task.account_id), '') ELSE '' END,
 			CASE WHEN workflow_step=? AND state='passed' THEN run_id ELSE '' END,
 			CASE WHEN workflow_step=? AND state='passed' THEN output ELSE '' END,
 			EXISTS(SELECT 1 FROM workflow_plan_review review
@@ -64,7 +70,7 @@ func (s *Service) workflow(ctx context.Context, projectID string) (workflowView,
 		var stage workflowStage
 		var approved bool
 		var version, output string
-		if err := rows.Scan(&stage.Step, &stage.ID, &stage.AgentID, &stage.Title, &stage.State, &version, &output, &approved); err != nil {
+		if err := rows.Scan(&stage.Step, &stage.ID, &stage.AgentID, &stage.Title, &stage.State, &stage.AccountID, &stage.BlockReason, &version, &output, &approved); err != nil {
 			return workflowView{}, err
 		}
 		if stage.Step == planStep && stage.State == "passed" {

@@ -269,7 +269,7 @@ func (w *worker) codexInput(ctx context.Context, id, cwd, prompt string, args []
 		switch {
 		case strings.Contains(lower, "bwrap:") || strings.Contains(lower, "sandbox setup"):
 			result.code = "sandbox_failed"
-		case strings.Contains(lower, "rate limit") || strings.Contains(lower, "usage limit") || strings.Contains(lower, "quota"):
+		case limitedUsage(result.stdout, result.stderr):
 			result.code = "usage_limited"
 		}
 	}

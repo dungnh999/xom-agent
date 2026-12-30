@@ -68,8 +68,11 @@ type Client struct {
 	http *http.Client
 }
 
-func NewClient() *Client {
-	path, _ := phase00.SocketPath("01")
+func NewClient(account string) *Client {
+	path, err := phase00.SocketPath(account)
+	if err != nil {
+		panic(err) // Only compile-time account identifiers are used by the server.
+	}
 	dialer := net.Dialer{Timeout: 2 * time.Second}
 	return &Client{http: &http.Client{
 		Timeout: 5 * time.Second,

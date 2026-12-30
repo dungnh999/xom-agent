@@ -36,6 +36,7 @@ type project struct {
 	fields
 	Status    string `json:"status"`
 	CreatedAt int64  `json:"createdAt"`
+	AccountID string `json:"accountId,omitempty"`
 }
 
 type summary struct {
@@ -111,8 +112,8 @@ func (s service) detail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.db.QueryRowContext(r.Context(), `
-		SELECT name,kind,reference_url,requirements,mode,status,created_at FROM project WHERE id=?
-	`, p.ID).Scan(&p.Name, &p.Kind, &p.ReferenceURL, &p.Requirements, &p.Mode, &p.Status, &p.CreatedAt)
+		SELECT name,kind,reference_url,requirements,mode,status,created_at,COALESCE(account_id,'') FROM project WHERE id=?
+	`, p.ID).Scan(&p.Name, &p.Kind, &p.ReferenceURL, &p.Requirements, &p.Mode, &p.Status, &p.CreatedAt, &p.AccountID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		fail(w, http.StatusNotFound, "project_not_found")
