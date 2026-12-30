@@ -1,6 +1,6 @@
 # xóm Agent — Phase 00
 
-App shell dùng React, TypeScript, Tailwind CSS và shadcn/ui. Container app phục vụ giao diện và API kiểm tra SQLite từ Go. Hai container Codex CLI chạy theo profile kiểm thử riêng. Xem [lệnh kiểm thử Phase 00 trên Synology](docs/PHASE_00_NAS.md).
+App shell dùng React, TypeScript, Tailwind CSS và shadcn/ui. Container app phục vụ giao diện và API kiểm tra SQLite từ Go. Codex CLI chạy native qua hai worker systemd trên VPS Ubuntu. Xem [triển khai và nghiệm thu Phase 00 trên VPS](docs/PHASE_00_VPS.md).
 
 ```sh
 docker compose up --build -d app

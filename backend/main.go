@@ -7,14 +7,20 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+
+	"xom-agent/internal/phase00"
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		os.Exit(phase00.CLI(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}

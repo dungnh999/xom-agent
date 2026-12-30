@@ -13,6 +13,14 @@ RUN go mod download
 COPY backend/ ./
 RUN CGO_ENABLED=1 go build -tags libsqlite3 -trimpath -ldflags="-s -w" -o /out/xom-agent .
 
+FROM golang:1.25-alpine3.23 AS worker-build
+WORKDIR /src
+COPY backend/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/xom-agent-worker ./cmd/phase00-worker
+
+FROM scratch AS worker-export
+COPY --from=worker-build /out/xom-agent-worker /xom-agent-worker
+
 FROM alpine:3.23
 RUN apk add --no-cache sqlite-libs \
     && addgroup -g 1000 app \

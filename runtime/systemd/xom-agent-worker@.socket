@@ -1,0 +1,14 @@
+[Unit]
+Description=xóm Agent Phase 00 RPC socket for account %i
+After=systemd-tmpfiles-setup.service
+
+[Socket]
+ListenStream=/run/xom-agent/rpc/%i.sock
+SocketUser=root
+SocketGroup=xom-agent-rpc
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

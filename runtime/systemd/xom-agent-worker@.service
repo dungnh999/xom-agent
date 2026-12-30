@@ -1,0 +1,30 @@
+[Unit]
+Description=xóm Agent native Phase 00 worker for account %i
+
+[Service]
+Type=exec
+Slice=xom-agent-workers.slice
+User=xom-codex%i
+Group=xom-codex%i
+SupplementaryGroups=xom-agent-lock
+ExecStart=/usr/local/libexec/xom-agent/xom-agent-worker %i
+StateDirectory=xom-agent-%i
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+SystemCallArchitectures=native
+LimitCORE=0
+Delegate=pids
+DelegateSubgroup=supervisor
+MemoryMax=2G
+TasksMax=128
+KillMode=control-group
+OOMPolicy=kill
+TimeoutStopSec=10s
+StandardOutput=journal
+StandardError=journal

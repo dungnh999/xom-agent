@@ -1,5 +1,7 @@
 # Nghiệm thu Phase 00 trên Synology DS220+
 
+> Hồ sơ lịch sử của checkout `7873d63`. Môi trường triển khai hiện tại dùng [runbook VPS](PHASE_00_VPS.md).
+
 Máy đích là DS220+ chạy DSM 7.4.1, amd64, 2 cores, RAM 10 GB. Dùng terminal SSH qua LAN `192.168.1.4` hoặc địa chỉ Tailscale của NAS, với tài khoản được cấp quyền sử dụng Docker. Project Compose kiểm thử có tên `xom-agent-phase00`.
 
 ## 1. Đồng bộ gói source

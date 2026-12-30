@@ -1,5 +1,7 @@
 # xóm Agent — Personal AI Software Factory
 
+> Cập nhật môi trường theo Owner. Phase 00 hiện triển khai trên VPS Ubuntu 24.04 LTS tại `/opt/xom-agent` với Codex native và app trong Docker. Các đoạn về DSM bên dưới ghi lại mục tiêu và checkpoint trước khi chuyển môi trường. Phạm vi nghiệp vụ V1 giữ nguyên. Xem [runbook VPS](PHASE_00_VPS.md).
+
 Bạn là Senior Fullstack Engineer, Software Architect và UI/UX Engineer chịu trách nhiệm xây dựng hoàn chỉnh xóm Agent V1.
 
 ## 1. Mục tiêu

@@ -1,0 +1,11 @@
+services:
+  app:
+    group_add:
+      - "${XOM_WORKER_RPC_GID:?run scripts/setup-vps.sh and pass its environment file}"
+    volumes:
+      - type: bind
+        source: /run/xom-agent/rpc
+        target: /run/xom-agent/rpc
+        read_only: true
+        bind:
+          create_host_path: false
