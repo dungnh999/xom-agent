@@ -32,7 +32,7 @@ func TestStaticDeveloperWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.startDeveloper(ctx, project); !errors.Is(err, errState) {
+	if err := s.startDeveloper(ctx, project, "mock"); !errors.Is(err, errState) {
 		t.Fatalf("started before approval: %v", err)
 	}
 	_, err = s.db.Exec(`
@@ -47,7 +47,7 @@ func TestStaticDeveloperWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := s.startDeveloper(ctx, project); err != nil {
+		if err := s.startDeveloper(ctx, project, "mock"); err != nil {
 			t.Fatal(err)
 		}
 	}

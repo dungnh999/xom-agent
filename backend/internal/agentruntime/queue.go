@@ -49,7 +49,14 @@ func (s *Service) step(ctx context.Context) error {
 		if task.workflowStep >= developerStep {
 			input.Action = "develop"
 		}
-		if (task.workflowStep == planStep || task.workflowStep == mockupStep || input.Action == "develop") && input.Timeout == defaultTaskTimeoutSeconds {
+		if task.revision {
+			input.Action = "revise"
+			input.References, err = s.revisionReferences(ctx, task.ID)
+			if err != nil {
+				return err
+			}
+		}
+		if (task.revision || task.workflowStep == planStep || task.workflowStep == mockupStep || input.Action == "develop") && input.Timeout == defaultTaskTimeoutSeconds {
 			input.Timeout = workerrpc.MaxTaskTimeoutSeconds
 		}
 	case "cancelling":
@@ -63,7 +70,7 @@ func (s *Service) step(ctx context.Context) error {
 		case "sandbox_required":
 			return s.transition(ctx, task, "paused", result.Code, "")
 		case "invalid_request":
-			if input.Action == "start" || input.Action == "develop" {
+			if input.Action == "start" || input.Action == "develop" || input.Action == "revise" {
 				return s.transition(ctx, task, "failed", "worker_rejected_request", "")
 			}
 		case "job_not_found":
@@ -112,22 +119,32 @@ func (s *Service) claim(ctx context.Context) (Task, error) {
 		AND EXISTS (SELECT 1 FROM runtime_account account WHERE account.id=runtime_task.account_id
 			AND account.enabled=1 AND account.blocked='' AND account.offline=0)
 		AND EXISTS (SELECT 1 FROM runtime_agent a WHERE a.id=runtime_task.agent_id AND a.enabled=1)
-		AND (workflow_step IS NULL OR workflow_step=1 OR EXISTS (
-			SELECT 1 FROM runtime_task previous
-			WHERE previous.project_id=runtime_task.project_id AND previous.workflow_step=runtime_task.workflow_step-1
-			  AND previous.state='passed'
-			  AND (runtime_task.workflow_step<>? OR EXISTS (
-				SELECT 1 FROM workflow_plan_review review
-				WHERE review.task_id=previous.id AND review.run_id=previous.run_id AND review.decision='approved'
-			  ))
-			  AND (runtime_task.workflow_step<? OR EXISTS (
+		AND (
+			workflow_step IS NULL OR workflow_step=1 OR
+			(workflow_step<6 AND EXISTS (
+				SELECT 1 FROM runtime_task previous
+				WHERE previous.project_id=runtime_task.project_id AND previous.workflow_step=runtime_task.workflow_step-1
+				AND previous.state='passed'
+				AND (runtime_task.workflow_step<>? OR EXISTS (
+					SELECT 1 FROM workflow_plan_review review WHERE review.task_id=previous.id
+					AND review.run_id=previous.run_id AND review.decision='approved'
+				))
+			)) OR
+			(workflow_step>=6 AND EXISTS (
 				SELECT 1 FROM workflow_design_approval approved
-				JOIN runtime_task mockup ON mockup.run_id=approved.mockup_run_id
-				WHERE approved.project_id=runtime_task.project_id AND mockup.workflow_step=? AND mockup.state='passed'
-			  ))
-		))
+				JOIN design_mockup_version mockup ON mockup.version=approved.mockup_run_id AND mockup.project_id=approved.project_id
+				LEFT JOIN design_selection selection ON selection.project_id=approved.project_id
+				WHERE approved.project_id=runtime_task.project_id
+				AND (selection.version IS NULL OR selection.version=approved.mockup_run_id)
+				AND runtime_task.workflow_step>=COALESCE(selection.developer_floor,6)
+				AND (runtime_task.workflow_step=COALESCE(selection.developer_floor,6) OR EXISTS (
+					SELECT 1 FROM runtime_task previous WHERE previous.project_id=runtime_task.project_id
+					AND previous.workflow_step=runtime_task.workflow_step-1 AND previous.state='passed'
+				))
+			))
+		)
 		ORDER BY rowid LIMIT 1
-	`, designStep, developerStep, mockupStep))
+	`, designStep))
 	if err != nil {
 		return Task{}, err
 	}
@@ -154,7 +171,7 @@ func (s *Service) claim(ctx context.Context) (Task, error) {
 }
 
 func (s *Service) transition(ctx context.Context, task Task, state, code, output string) error {
-	if state == "passed" && task.workflowStep == mockupStep {
+	if state == "passed" && (task.workflowStep == mockupStep || task.revision) {
 		normalized, err := normalizeMockup(output)
 		if err != nil {
 			state, code, output = "failed", "invalid_mockup", ""
@@ -210,6 +227,14 @@ func (s *Service) transition(ctx context.Context, task Task, state, code, output
 			return err
 		}
 	}
+	if state == "passed" && task.revision {
+		if _, err := tx.ExecContext(ctx, "UPDATE design_selection SET version=? WHERE project_id=?", task.runID, task.ProjectID); err != nil {
+			return err
+		}
+		if err := auditDesign(ctx, tx, task.ProjectID, task.runID, "selected"); err != nil {
+			return err
+		}
+	}
 	if state == "passed" && task.workflowStep == designStep {
 		if _, err := tx.ExecContext(ctx, "UPDATE project SET status='design_ready' WHERE id=?", task.ProjectID); err != nil {
 			return err
@@ -246,6 +271,34 @@ func (s *Service) changeTaskAccount(ctx context.Context, id string, retry bool, 
 	if retry {
 		if task.Attempt >= 4 || (task.State != "paused" && task.State != "failed" && task.State != "timed_out" && task.State != "cancelled") {
 			return errState
+		}
+		if task.revision {
+			current, busy, err := selectedDesign(ctx, tx, task.ProjectID)
+			if err != nil {
+				return err
+			}
+			var allowed bool
+			if err := tx.QueryRowContext(ctx, `
+				SELECT (SELECT r.task_id FROM design_revision r JOIN runtime_task t ON t.id=r.task_id
+					 WHERE t.project_id=? ORDER BY r.id DESC LIMIT 1)=? AND
+					EXISTS(SELECT 1 FROM design_revision WHERE task_id=? AND base_version=?) AND
+					NOT EXISTS(SELECT 1 FROM workflow_design_approval WHERE project_id=?)
+			`, task.ProjectID, id, id, current, task.ProjectID).Scan(&allowed); err != nil {
+				return err
+			}
+			if !allowed || (busy && task.State != "paused") {
+				return errState
+			}
+		}
+		if task.workflowStep >= developerStep {
+			var floor int
+			if err := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT developer_floor FROM design_selection WHERE project_id=?),6)",
+				task.ProjectID).Scan(&floor); err != nil {
+				return err
+			}
+			if task.workflowStep < floor {
+				return errState
+			}
 		}
 		var enabled bool
 		if err := tx.QueryRowContext(ctx, "SELECT enabled FROM runtime_agent WHERE id=?", task.AgentID).Scan(&enabled); err != nil {

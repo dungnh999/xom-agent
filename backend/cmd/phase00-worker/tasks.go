@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -30,7 +31,7 @@ func (w *worker) handleRuntime(resp http.ResponseWriter, req *http.Request) {
 		reply(http.StatusUnsupportedMediaType, workerrpc.Result{Code: "expected_json"})
 		return
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(resp, req.Body, 2<<20))
+	decoder := json.NewDecoder(http.MaxBytesReader(resp, req.Body, workerrpc.MaxReferenceRequestBytes))
 	decoder.DisallowUnknownFields()
 	var input workerrpc.Request
 	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || !input.Valid() {
@@ -241,10 +242,21 @@ func (w *worker) executeTask(ctx context.Context, input workerrpc.Request) (stri
 	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
 		"--web-search", "disabled", "--disable", "shell_tool", "--disable", "multi_agent", "--disable", "multi_agent_v2",
 		"--disable", "external_agent_memory_import", "--sandbox", "read-only", "--no-subagents", "--no-read-memories",
-		"-c", `model_provider="openai"`, "-c", `approval_policy="never"`, "-"}
-	if input.Action == "develop" {
-		args = append(args[:len(args)-1], "--disable", "unified_exec", "--disable", "skill_mcp_dependency_install", "-")
+		"-c", `model_provider="openai"`, "-c", `approval_policy="never"`}
+	if input.Action == "develop" || input.Action == "revise" {
+		args = append(args, "--disable", "unified_exec", "--disable", "skill_mcp_dependency_install")
 	}
+	for i, reference := range input.References {
+		path := filepath.Join(dir, fmt.Sprintf("reference-%d%s", i+1, reference.Extension()))
+		if err := os.WriteFile(path, reference.Data, 0600); err != nil {
+			return "workspace_unavailable", true, ""
+		}
+		args = append(args, "--image", path)
+	}
+	if len(input.References) > 0 {
+		args = append(args, "--")
+	}
+	args = append(args, "-")
 	result := w.codexInput(ctx, input.ID, dir, prompt, args)
 	if result.code != "ok" {
 		if result.contained && result.code == "process_failed" &&

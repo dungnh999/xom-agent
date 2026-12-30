@@ -2,7 +2,7 @@
 
 ## Triển khai
 
-Chạy khối [cập nhật app và hai Worker](ACCOUNT_RECOVERY_VPS.md#cập-nhật) khi không có task đang chạy. Giữ nguyên Compose project và volume SQLite. Bản này dùng migration v9 và thêm Git vào image app. Lượt sandbox của mỗi Worker kiểm tra thêm trình ghi HTML tĩnh chạy dưới `workspace-write`. Nếu sandbox FAIL, dừng trước khi tạo task.
+Chạy khối [cập nhật app và hai Worker cho Designer Revision](DESIGNER_REVISION_VPS.md#cập-nhật-app-và-worker) khi không có task đang chạy. Giữ nguyên Compose project và volume SQLite. Workspace dùng migration v9. Migration v10 bổ sung lịch sử thiết kế và cổng duyệt theo phiên bản. Lượt sandbox của mỗi Worker kiểm tra thêm trình ghi HTML tĩnh chạy dưới `workspace-write`. Nếu sandbox FAIL, dừng trước khi tạo task.
 
 ## Nghiệm thu một dự án thật
 

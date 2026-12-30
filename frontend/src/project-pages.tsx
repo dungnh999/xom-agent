@@ -1,6 +1,7 @@
 import { FolderOpen, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from './components/ui/button';
+import { Dialog, DialogClose, DialogContent, DialogTrigger } from './components/ui/dialog';
 import { DesignMockup, type Mockup, type PreviewDevice } from './design-mockup';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { projectLink, projectTasksLink, useHashID } from './route-state';
@@ -368,7 +369,11 @@ type PreviewData = {
   state?: string;
   version?: string;
   approved: boolean;
-  mockup?: Mockup;
+  busy: boolean;
+  developerBusy: boolean;
+  versions: { version: string; mockup: Mockup }[];
+  revisions: { id: number; taskId: string; base: string; feedback: string; state: string; version?: string; references: number }[];
+  decisions: { version: string; action: string; at: number }[];
 };
 
 const devices: { id: PreviewDevice; label: string }[] = [
@@ -393,23 +398,52 @@ function SelectedPreview({ id }: { id: string }) {
   </>;
 }
 
+const designActions: Record<string, string> = {
+  approved: 'Đã duyệt', approval_invalidated: 'Hủy hiệu lực duyệt', selected: 'Đã chọn', revision_requested: 'Đã yêu cầu sửa',
+};
+
+function readReference(file: File) {
+  return new Promise<{ mediaType: string; data: string }>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ mediaType: file.type, data: String(reader.result).split(',')[1] });
+    reader.onerror = () => reject(new Error('Không thể đọc ảnh tham khảo.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 function PreviewView({ project, path }: { project: Project; path: string }) {
   const query = useProjects<PreviewData>(path + '/mockup', 3000);
   const [device, setDevice] = useState<PreviewDevice>('desktop');
+  const [shown, setShown] = useState('');
+  const [compare, setCompare] = useState('');
+  const [revisionBase, setRevisionBase] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const data = query.data;
-  async function submit(endpoint: 'mockup' | 'design-approval', payload: object = {}) {
+  const versions = data?.versions ?? [];
+  const primary = versions.find(item => item.version === (shown || data?.version));
+  const secondary = versions.find(item => item.version === compare && compare !== primary?.version);
+  const versionLabel = (version: string) => `Phiên bản ${versions.findIndex(item => item.version === version) + 1}`;
+  const selected = versions.find(item => item.version === data?.version);
+  const showingSelected = !!primary && primary === selected;
+  const locked = pending || data?.busy || data?.developerBusy;
+
+  async function submit(endpoint: 'mockup' | 'design-approval' | 'design-selection' | 'design-revision', payload: object = {}) {
+    await requestProject(`${path}/${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Xom-Request': '1' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+  }
+
+  async function save(endpoint: 'mockup' | 'design-approval' | 'design-selection', payload: object = {}) {
     if (pending) return;
     setPending(true);
     setError('');
     try {
-      await requestProject(`${path}/${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Xom-Request': '1' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(8000),
-      });
+      await submit(endpoint, payload);
+      if (endpoint === 'design-selection') setShown('');
       query.reload();
     } catch (cause) {
       setError((cause as Error).message);
@@ -417,44 +451,151 @@ function PreviewView({ project, path }: { project: Project; path: string }) {
       setPending(false);
     }
   }
+
+  async function revise(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (locked || revisionBase !== data?.version) return;
+    const form = new FormData(event.currentTarget);
+    const feedback = String(form.get('feedback')).trim();
+    const files = form.getAll('references').filter((file): file is File => file instanceof File && !!file.name);
+    setError('');
+    if (!feedback || new TextEncoder().encode(feedback).length > 2000) {
+      setError('Nhập góp ý trong giới hạn 2.000 byte.');
+      return;
+    }
+    if (files.length > 2 || files.some(file => file.size > 320 * 1024 ||
+      !['image/png', 'image/jpeg'].includes(file.type))) {
+      setError('Chọn tối đa 2 ảnh PNG hoặc JPEG, mỗi ảnh tối đa 320 KiB.');
+      return;
+    }
+    setPending(true);
+    try {
+      const references = await Promise.all(files.map(readReference));
+      await submit('design-revision', { version: revisionBase, feedback, references });
+      setRevisionBase('');
+      setShown('');
+      query.reload();
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+
   return <>
     <PageHeader title={titles.preview} description={project.name}>
       {data?.designReady && !data.taskId &&
-        <Button variant="primary" disabled={pending} onClick={() => void submit('mockup')}>Tạo mockup</Button>}
+        <Button variant="primary" disabled={pending} onClick={() => void save('mockup')}>Tạo mockup</Button>}
       {data?.designReady && data.designId &&
         <Button asChild><a href={taskLink(data.designId)}>Đọc đề xuất</a></Button>}
-      {data?.mockup && !data.approved &&
-        <Button variant="primary" disabled={pending} onClick={() => void submit('design-approval', { version: data.version })}>
-          Duyệt thiết kế
+      {showingSelected && primary && !data?.approved &&
+        <Button variant="primary" disabled={locked} onClick={() => void save('design-approval', { version: data?.version })}>
+          Duyệt {versionLabel(primary.version).toLowerCase()}
         </Button>}
-      {data?.approved && <>
-        <span className="badge green" role="status">Đã duyệt thiết kế</span>
+      {data?.approved && data.version && <>
+        <span className="badge green" role="status">Đã duyệt {versionLabel(data.version).toLowerCase()}</span>
         <Button variant="primary" asChild><a href={workspaceLink(project.id, 'files')}>Mở Developer Workspace</a></Button>
       </>}
     </PageHeader>
     <ProjectNav id={project.id} current="preview" />
-    {error && <p role="alert" className="mb-4">{error}</p>}
-    {!data ? <LoadStatus error={query.error} reload={query.reload} /> : data.mockup ?
-      <Panel title="Mockup thiết kế">
-        <p className="muted mb-3">Bản xem bố cục và nội dung trước khi triển khai.</p>
-        <div className="filters" role="group" aria-label="Kích thước thiết bị">
-          {devices.map(option => <Button key={option.id} disabled={pending} aria-pressed={device === option.id}
-            variant={device === option.id ? 'primary' : 'default'} onClick={() => setDevice(option.id)}>{option.label}</Button>)}
-        </div>
-        <DesignMockup name={project.name} spec={data.mockup} device={device} />
-      </Panel> :
+    {!revisionBase && error && <p role="alert" className="mb-4">{error}</p>}
+    {!data ? <LoadStatus error={query.error} reload={query.reload} /> : !primary || !selected ?
       <Panel title="Mockup thiết kế" action={data.taskId &&
         <Button asChild><a href={taskLink(data.taskId)}>Chi tiết task</a></Button>}>
         <Empty>{data.state ? <span role="status">{workflowLabels[data.state] ?? data.state}</span> :
           data.designReady ? 'Tạo mockup để xem bố cục từ đề xuất thiết kế.' : 'Chờ Designer hoàn tất đề xuất.'}</Empty>
-      </Panel>}
+      </Panel> :
+      <div className="stack">
+        <Panel title="Mockup thiết kế">
+          <div className="filters">
+            <label className="field"><span>Phiên bản đang xem</span>
+              <select value={shown} onChange={event => setShown(event.target.value)}>
+                <option value="">{versionLabel(selected.version)} · Đang chọn</option>
+                {versions.filter(item => item.version !== data.version || item.version === shown).map(item =>
+                  <option key={item.version} value={item.version}>{versionLabel(item.version)}</option>)}
+              </select>
+            </label>
+            {versions.length > 1 && <label className="field"><span>So sánh với</span>
+              <select value={secondary?.version ?? ''} onChange={event => setCompare(event.target.value)}>
+                <option value="">Chọn phiên bản</option>
+                {versions.filter(item => item.version !== primary.version).map(item =>
+                  <option key={item.version} value={item.version}>{versionLabel(item.version)}</option>)}
+              </select>
+            </label>}
+          </div>
+          <div className="filters">
+            {!showingSelected && <Button disabled={locked} onClick={() => void save('design-selection', {
+              current: data.version, version: primary.version,
+            })}>Chọn {versionLabel(primary.version).toLowerCase()}</Button>}
+            <Dialog open={!!revisionBase} onOpenChange={open => {
+              if (!pending) { setError(''); setRevisionBase(open ? data.version ?? '' : ''); }
+            }}>
+              {showingSelected && <DialogTrigger asChild><Button disabled={locked}>Yêu cầu chỉnh sửa mockup</Button></DialogTrigger>}
+              <DialogContent title="Yêu cầu chỉnh sửa mockup">
+                <form className="stack revision-form" onSubmit={revise}>
+                  <p className="muted">{versionLabel(revisionBase)}{data.approved && ' · Gửi yêu cầu sẽ hủy hiệu lực duyệt hiện tại.'}</p>
+                  <label className="field"><span>Góp ý cho Designer</span>
+                    <textarea required name="feedback" rows={5} maxLength={2000} disabled={pending} />
+                  </label>
+                  <label className="field"><span>Ảnh tham khảo</span>
+                    <input type="file" name="references" multiple accept="image/png,image/jpeg" disabled={pending}
+                      aria-describedby="reference-limits" />
+                  </label>
+                  <p id="reference-limits" className="muted">Tối đa 2 ảnh PNG hoặc JPEG, mỗi ảnh 320 KiB và 2048 × 2048 px.</p>
+                  {error && <p role="alert">{error}</p>}
+                  {revisionBase !== data.version && <p role="status">Phiên bản đã thay đổi. Hãy mở lại yêu cầu.</p>}
+                  <div className="actions">
+                    <DialogClose asChild><Button type="button" disabled={pending}>Hủy</Button></DialogClose>
+                    <Button type="submit" variant="primary" disabled={locked || revisionBase !== data.version}>Gửi yêu cầu</Button>
+                  </div>
+                </form>
+              </DialogContent>
+            </Dialog>
+          </div>
+          {data.busy && data.revisions[0] && <p role="status" className="mb-3">
+            Designer · {workflowLabels[data.revisions[0].state] ?? data.revisions[0].state}{' '}
+            <a className="underline" href={taskLink(data.revisions[0].taskId)}>Xem yêu cầu</a>
+          </p>}
+          {!showingSelected && data.approved && <p className="muted mb-3">Chọn bản khác sẽ hủy hiệu lực duyệt hiện tại.</p>}
+          {data.developerBusy && <p className="muted">Có task Developer đang chạy. Có thể đổi thiết kế sau khi task kết thúc.</p>}
+          <div className="filters" role="group" aria-label="Kích thước thiết bị">
+            {devices.map(option => <Button key={option.id} aria-pressed={device === option.id}
+              variant={device === option.id ? 'primary' : 'default'} onClick={() => setDevice(option.id)}>{option.label}</Button>)}
+          </div>
+          <div className={secondary ? 'mockup-comparison' : undefined}>
+            {[primary, secondary].map(item => item && <section key={item.version} className="mb-3 min-w-0">
+              <h3 className="mb-2">{versionLabel(item.version)}</h3>
+              <DesignMockup name={project.name} spec={item.mockup} device={device} />
+            </section>)}
+          </div>
+        </Panel>
+        <Panel title="Lịch sử thiết kế">
+          {!data.revisions.length && !data.decisions.length && <p className="muted">Chưa có yêu cầu chỉnh sửa hoặc quyết định duyệt.</p>}
+          {data.revisions.map(item => <details key={item.id} className="revision-entry" open={data.busy && item === data.revisions[0] ? true : undefined}>
+            <summary>{versionLabel(item.base)}{item.version && ` → ${versionLabel(item.version)}`} · {workflowLabels[item.state] ?? item.state}</summary>
+            <p className="revision-feedback">{item.feedback}</p>
+            <div className="filters">
+              {Array.from({ length: item.references }, (_, index) => {
+                const url = `/api/projects${path}/design-revision/${item.id}/${index + 1}`;
+                return <a key={url} href={url}><img className="revision-reference" loading="lazy" src={url} alt={`Ảnh tham khảo ${index + 1}`} /></a>;
+              })}
+              <Button asChild><a href={taskLink(item.taskId)}>Chi tiết task</a></Button>
+            </div>
+          </details>)}
+          {!!data.decisions.length && <details className="revision-entry">
+            <summary>Quyết định của Owner</summary>
+            <ul className="stack mt-2">{data.decisions.map((item, index) =>
+              <li key={index}>{created(item.at)} · {designActions[item.action]} · {versionLabel(item.version)}</li>)}</ul>
+          </details>}
+        </Panel>
+      </div>}
   </>;
 }
 
 type WorkRoute = 'files' | 'source' | 'git' | 'preview';
 type WorkArtifact = { version: string; commit: string; diff: string; files: Record<string, string>; preview: string; build: string };
 type WorkData = {
-  kind: string; canStart: boolean; state?: string; review?: string; taskId?: string;
+  kind: string; canStart: boolean; approvedVersion?: string; state?: string; review?: string; taskId?: string;
   history: { version: string; commit: string; step: number }[]; artifact?: WorkArtifact;
 };
 
@@ -506,7 +647,7 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
   return <>
     <PageHeader title={titles[route]} description={project.name}>
       <Button asChild><a href={pipelineLink(project.id)}>Pipeline</a></Button>
-      {data?.canStart && <Button variant="primary" disabled={pending} onClick={() => void submit('start')}>Bắt đầu triển khai</Button>}
+      {data?.canStart && <Button variant="primary" disabled={pending} onClick={() => void submit('start', { version: data.approvedVersion })}>Bắt đầu triển khai</Button>}
     </PageHeader>
     <nav className="filters" aria-label="Developer Workspace">
       {([['files', 'Files'], ['source', 'Source'], ['git', 'Git'], ['preview', 'Product Preview']] as const).map(([to, label]) =>

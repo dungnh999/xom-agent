@@ -77,14 +77,27 @@
 .mockup-highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 12px; list-style: none; padding: 0; margin: 0; }
 .mockup-highlights li { padding: 14px; border: 1px solid #d6dce8; border-radius: 8px; }
 .mockup-highlights p, .mockup-faq p { margin-top: 6px; }
-.mockup-page table { min-width: 0; color: inherit; }
+.mockup-page table { min-width: 24rem; color: inherit; background: #fff; }
 .mockup-page th, .mockup-page td { border-color: #d6dce8; white-space: normal; }
 .mockup-page thead th { background: var(--mockup-tint); color: #19213a; }
-.mockup-page tbody th { background: #fff; color: #19213a; }
+.mockup-page tbody th, .mockup-page tbody td { background: #fff; color: #19213a; }
 .mockup-faq details { padding: 10px 0; border-bottom: 1px solid #d6dce8; }
 .mockup-faq summary { cursor: pointer; font-weight: 650; }
 
 @media (max-width: 600px) {
   .shell:not(.menu-open) .sidebar { visibility: hidden; }
   .topbar .spacer { min-width: 0; }
+}
+
+.revision-form { padding: 16px; }
+.revision-form input[type="file"] { width: 100%; min-width: 0; }
+.dialog-content:has(.revision-form) { max-height: 90dvh; overflow: auto; }
+.revision-entry { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.revision-entry summary { cursor: pointer; }
+.revision-feedback { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.revision-reference { width: 96px; height: 72px; object-fit: contain; border-radius: 7px; border: 1px solid var(--border); }
+
+.mockup-comparison { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 850px) {
+    .mockup-comparison { grid-template-columns: minmax(0, 1fr); }
 }

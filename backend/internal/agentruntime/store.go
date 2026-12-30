@@ -73,6 +73,7 @@ type Task struct {
 	instruction  string
 	timeout      int
 	workflowStep int
+	revision     bool
 }
 
 type Event struct {
@@ -198,11 +199,11 @@ func summaryFields(t *Summary) []any {
 	return []any{&t.ID, &t.AgentID, &t.Title, &t.State, &t.Code, &t.Attempt, &t.CreatedAt, &t.UpdatedAt, &t.ProjectID, &t.AccountID}
 }
 
-const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, timeout, COALESCE(workflow_step, 0) FROM runtime_task "
+const taskQuery = "SELECT " + summaryColumns + ", prompt, output, run_id, instruction, timeout, COALESCE(workflow_step, 0), EXISTS(SELECT 1 FROM design_revision WHERE task_id=runtime_task.id) FROM runtime_task "
 
 func scanTask(row *sql.Row) (Task, error) {
 	var t Task
-	args := append(summaryFields(&t.Summary), &t.Prompt, &t.Output, &t.runID, &t.instruction, &t.timeout, &t.workflowStep)
+	args := append(summaryFields(&t.Summary), &t.Prompt, &t.Output, &t.runID, &t.instruction, &t.timeout, &t.workflowStep, &t.revision)
 	err := row.Scan(args...)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errMissing

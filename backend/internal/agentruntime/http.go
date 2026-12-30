@@ -2,6 +2,7 @@ package agentruntime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,8 +53,11 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 		respond(w, http.StatusOK, view, err)
 	}))
 	mux.Handle("POST "+developerPath+"/start", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
-		if decode(w, r, new(struct{})) {
-			respond(w, http.StatusNoContent, nil, s.startDeveloper(r.Context(), r.PathValue("projectID")))
+		var input struct {
+			Version string `json:"version"`
+		}
+		if decode(w, r, &input) {
+			respond(w, http.StatusNoContent, nil, s.startDeveloper(r.Context(), r.PathValue("projectID"), input.Version))
 		}
 	})))
 	mux.Handle("POST "+developerPath+"/review", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +107,40 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 			respond(w, http.StatusNoContent, nil, s.approveDesign(r.Context(), r.PathValue("projectID"), input.Version))
 		}
 	})))
+	mux.Handle("POST "+workflowPath+"/design-selection", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Current string `json:"current"`
+			Version string `json:"version"`
+		}
+		if decode(w, r, &input) {
+			respond(w, http.StatusNoContent, nil, s.selectDesign(r.Context(), r.PathValue("projectID"), input.Current, input.Version))
+		}
+	})))
+	mux.Handle("POST "+workflowPath+"/design-revision", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		var input revisionInput
+		if decodeLimited(w, r, &input, workerrpc.MaxReferenceRequestBytes) {
+			respond(w, http.StatusNoContent, nil, s.requestDesignRevision(r.Context(), r.PathValue("projectID"), input))
+		}
+	})))
+	mux.HandleFunc("GET "+workflowPath+"/design-revision/{revision}/{position}", owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		var image workerrpc.ReferenceImage
+		err := s.db.QueryRowContext(r.Context(), `
+			SELECT i.media_type,i.data FROM design_reference i
+			JOIN design_revision d ON d.id=i.revision_id JOIN runtime_task t ON t.id=d.task_id
+			WHERE t.project_id=? AND d.id=? AND i.position=?`,
+			r.PathValue("projectID"), r.PathValue("revision"), r.PathValue("position")).Scan(&image.MediaType, &image.Data)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = errMissing
+		}
+		if err != nil {
+			respond(w, 0, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", image.MediaType)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(image.Data)
+	}))
 	read("tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
 		task, err := s.task(r.Context(), r.PathValue("id"))
 		respond(w, http.StatusOK, task, err)
@@ -227,7 +265,11 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, destination any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	return decodeLimited(w, r, destination, 64<<10)
+}
+
+func decodeLimited(w http.ResponseWriter, r *http.Request, destination any, limit int64) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(destination) != nil || decoder.Decode(new(any)) != io.EOF {
 		respond(w, http.StatusBadRequest, nil, errInvalid)

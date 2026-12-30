@@ -2,7 +2,6 @@ package agentruntime
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -38,14 +37,40 @@ type landingMockup struct {
 	Disclosure string       `json:"disclosure"`
 }
 
+type mockupVersion struct {
+	Version string          `json:"version"`
+	Mockup  json.RawMessage `json:"mockup"`
+}
+
+type revisionView struct {
+	ID         int    `json:"id"`
+	TaskID     string `json:"taskId"`
+	Base       string `json:"base"`
+	Feedback   string `json:"feedback"`
+	State      string `json:"state"`
+	Version    string `json:"version,omitempty"`
+	References int    `json:"references"`
+}
+
+type designDecision struct {
+	Version string `json:"version"`
+	Action  string `json:"action"`
+	At      int64  `json:"at"`
+}
+
 type mockupView struct {
-	DesignID    string          `json:"designId,omitempty"`
-	DesignReady bool            `json:"designReady"`
-	TaskID      string          `json:"taskId,omitempty"`
-	State       string          `json:"state,omitempty"`
-	Version     string          `json:"version,omitempty"`
-	Approved    bool            `json:"approved"`
-	Mockup      json.RawMessage `json:"mockup,omitempty"`
+	DesignID      string           `json:"designId,omitempty"`
+	DesignReady   bool             `json:"designReady"`
+	TaskID        string           `json:"taskId,omitempty"`
+	State         string           `json:"state,omitempty"`
+	Version       string           `json:"version,omitempty"`
+	Approved      bool             `json:"approved"`
+	Busy          bool             `json:"busy"`
+	DeveloperBusy bool             `json:"developerBusy"`
+	Mockup        json.RawMessage  `json:"mockup,omitempty"`
+	Versions      []mockupVersion  `json:"versions"`
+	Revisions     []revisionView   `json:"revisions"`
+	Decisions     []designDecision `json:"decisions"`
 }
 
 func normalizeMockup(output string) (string, error) {
@@ -100,26 +125,86 @@ func normalizeMockup(output string) (string, error) {
 }
 
 func (s *Service) mockup(ctx context.Context, projectID string) (mockupView, error) {
-	var view mockupView
-	var output string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(design.id,''), COALESCE(design.state='passed' AND trim(design.output)<>'',0),
-			COALESCE(mockup.id,''), COALESCE(mockup.state,''), COALESCE(mockup.run_id,''),
-			COALESCE(CASE WHEN mockup.state='passed' THEN mockup.output END,''),
-			EXISTS(SELECT 1 FROM workflow_design_approval WHERE project_id=p.id
-				AND design_run_id=design.run_id AND mockup_run_id=mockup.run_id)
+	view := mockupView{Versions: []mockupVersion{}, Revisions: []revisionView{}, Decisions: []designDecision{}}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return view, err
+	}
+	defer tx.Rollback()
+	view.Version, view.Busy, err = selectedDesign(ctx, tx, projectID)
+	if err != nil {
+		return view, err
+	}
+	err = tx.QueryRowContext(ctx, `
+		SELECT COALESCE(d.id,''), COALESCE(d.state='passed' AND trim(d.output)<>'',0),
+			COALESCE(m.id,''), COALESCE(m.state,''),
+			EXISTS(SELECT 1 FROM workflow_design_approval WHERE project_id=p.id AND mockup_run_id=? AND design_run_id=d.run_id),
+			EXISTS(SELECT 1 FROM runtime_task WHERE project_id=p.id AND workflow_step>=6 AND state IN ('dispatching','running','cancelling'))
 		FROM project p
-		LEFT JOIN runtime_task design ON design.project_id=p.id AND design.workflow_step=?
-		LEFT JOIN runtime_task mockup ON mockup.project_id=p.id AND mockup.workflow_step=?
+		LEFT JOIN runtime_task d ON d.project_id=p.id AND d.workflow_step=?
+		LEFT JOIN runtime_task m ON m.project_id=p.id AND m.workflow_step=?
 		WHERE p.id=?
-	`, designStep, mockupStep, projectID).Scan(&view.DesignID, &view.DesignReady, &view.TaskID, &view.State, &view.Version, &output, &view.Approved)
-	if errors.Is(err, sql.ErrNoRows) {
-		return mockupView{}, errProjectMissing
+	`, view.Version, designStep, mockupStep, projectID).Scan(&view.DesignID, &view.DesignReady, &view.TaskID, &view.State, &view.Approved, &view.DeveloperBusy)
+	if err != nil {
+		return view, err
 	}
-	if output != "" {
-		view.Mockup = json.RawMessage(output)
+	rows, err := tx.QueryContext(ctx, "SELECT version,output FROM design_mockup_version WHERE project_id=? ORDER BY revision_id", projectID)
+	if err != nil {
+		return view, err
 	}
-	return view, err
+	for rows.Next() {
+		var item mockupVersion
+		var output string
+		if err := rows.Scan(&item.Version, &output); err != nil {
+			rows.Close()
+			return view, err
+		}
+		item.Mockup = json.RawMessage(output)
+		view.Versions = append(view.Versions, item)
+		if item.Version == view.Version {
+			view.Mockup = item.Mockup
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return view, err
+	}
+	if err := rows.Err(); err != nil {
+		return view, err
+	}
+	rows, err = tx.QueryContext(ctx, `
+		SELECT r.id, t.id, r.base_version, r.feedback, t.state, CASE WHEN t.state='passed' THEN t.run_id ELSE '' END,
+			(SELECT count(*) FROM design_reference WHERE revision_id=r.id)
+		FROM design_revision r JOIN runtime_task t ON t.id=r.task_id WHERE t.project_id=? ORDER BY r.id DESC`, projectID)
+	if err != nil {
+		return view, err
+	}
+	for rows.Next() {
+		var item revisionView
+		if err := rows.Scan(&item.ID, &item.TaskID, &item.Base, &item.Feedback, &item.State, &item.Version, &item.References); err != nil {
+			rows.Close()
+			return view, err
+		}
+		view.Revisions = append(view.Revisions, item)
+	}
+	if err := rows.Close(); err != nil {
+		return view, err
+	}
+	if err := rows.Err(); err != nil {
+		return view, err
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT version,action,occurred_at FROM design_audit WHERE project_id=? ORDER BY id DESC`, projectID)
+	if err != nil {
+		return view, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item designDecision
+		if err := rows.Scan(&item.Version, &item.Action, &item.At); err != nil {
+			return view, err
+		}
+		view.Decisions = append(view.Decisions, item)
+	}
+	return view, rows.Err()
 }
 
 func (s *Service) startMockup(ctx context.Context, projectID string) error {
@@ -170,17 +255,20 @@ func (s *Service) approveDesign(ctx context.Context, projectID, version string) 
 		return err
 	}
 	defer tx.Rollback()
-	if err := requireProject(ctx, tx, projectID); err != nil {
+	current, busy, err := selectedDesign(ctx, tx, projectID)
+	if err != nil {
 		return err
+	}
+	if busy || current == "" || version != current {
+		return errState
 	}
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO workflow_design_approval (project_id, design_run_id, mockup_run_id, approved_at)
-		SELECT d.project_id, d.run_id, m.run_id, ? FROM runtime_task d
-		JOIN runtime_task m ON m.project_id=d.project_id AND m.workflow_step=?
-		WHERE d.project_id=? AND d.workflow_step=? AND d.state='passed' AND m.state='passed'
-			AND m.output<>'' AND m.run_id=?
+		SELECT d.project_id, d.run_id, m.version, ? FROM runtime_task d
+		JOIN design_mockup_version m ON m.project_id=d.project_id AND m.version=?
+		WHERE d.project_id=? AND d.workflow_step=? AND d.state='passed'
 		ON CONFLICT(project_id) DO NOTHING
-	`, time.Now().Unix(), mockupStep, projectID, designStep, version)
+	`, time.Now().Unix(), version, projectID, designStep)
 	if err != nil {
 		return err
 	}
@@ -192,6 +280,9 @@ func (s *Service) approveDesign(ctx context.Context, projectID, version string) 
 		return errState
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE project SET status='design_approved' WHERE id=?", projectID); err != nil {
+		return err
+	}
+	if err := auditDesign(ctx, tx, projectID, version, "approved"); err != nil {
 		return err
 	}
 	return tx.Commit()

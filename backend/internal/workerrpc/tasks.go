@@ -19,16 +19,18 @@ import (
 const Endpoint = "/v1/runtime"
 const ResultLimit = 32 << 10
 const MaxTaskTimeoutSeconds = 300
+const MaxRevisionPrompt = 64 << 10
 const MaxDeveloperPrompt = 240 << 10
 
 var idPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type Request struct {
-	Action      string `json:"action"`
-	ID          string `json:"id,omitempty"`
-	Instruction string `json:"instruction,omitempty"`
-	Prompt      string `json:"prompt,omitempty"`
-	Timeout     int    `json:"timeout,omitempty"`
+	Action      string           `json:"action"`
+	ID          string           `json:"id,omitempty"`
+	Instruction string           `json:"instruction,omitempty"`
+	Prompt      string           `json:"prompt,omitempty"`
+	Timeout     int              `json:"timeout,omitempty"`
+	References  []ReferenceImage `json:"references,omitempty"`
 }
 
 func ValidText(value string, limit int) bool {
@@ -37,10 +39,20 @@ func ValidText(value string, limit int) bool {
 }
 
 func (r Request) Valid() bool {
-	if r.Action == "start" || r.Action == "develop" {
+	if len(r.References) > MaxReferenceImages || (r.Action != "revise" && len(r.References) != 0) {
+		return false
+	}
+	for _, reference := range r.References {
+		if !reference.Valid() {
+			return false
+		}
+	}
+	if r.Action == "start" || r.Action == "develop" || r.Action == "revise" {
 		limit := 8192
 		if r.Action == "develop" {
 			limit = MaxDeveloperPrompt
+		} else if r.Action == "revise" {
+			limit = MaxRevisionPrompt
 		}
 		return idPattern.MatchString(r.ID) && ValidText(r.Instruction, 4096) && ValidText(r.Prompt, limit) &&
 			r.Timeout >= 15 && r.Timeout <= MaxTaskTimeoutSeconds
