@@ -133,6 +133,17 @@ func TestAutomaticQuotaRecoveryRequiresFreshExplicitPermission(t *testing.T) {
 	}
 }
 
+func TestQuotaRefreshDoesNotShowAnActiveTask(t *testing.T) {
+	ctx := context.Background()
+	worker := &fakeNative{results: make(map[string]workerrpc.Result), quotaRefreshing: true}
+	s, closeDB := openRuntime(t, filepath.Join(t.TempDir(), "refresh.sqlite"), worker)
+	defer closeDB()
+	view, err := s.account(ctx, "01")
+	if err != nil || view.Status != "ready" || !view.QuotaRefreshing || !view.Busy || view.TaskID != "" {
+		t.Fatalf("quota refresh misleadingly appeared as an active task: %+v, %v", view, err)
+	}
+}
+
 func TestInfrastructureFailoverRequiresConfirmedInterruptionAndAssignment(t *testing.T) {
 	ctx := context.Background()
 	first := &fakeNative{results: make(map[string]workerrpc.Result)}

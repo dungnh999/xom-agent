@@ -54,15 +54,16 @@ func (r Request) Valid() bool {
 }
 
 type Result struct {
-	ID           string         `json:"id,omitempty"`
-	State        string         `json:"state,omitempty"`
-	Code         string         `json:"code,omitempty"`
-	Output       string         `json:"output,omitempty"`
-	Auth         string         `json:"auth,omitempty"`
-	CheckedAt    int64          `json:"checkedAt,omitempty"`
-	SandboxReady bool           `json:"sandboxReady,omitempty"`
-	Busy         bool           `json:"busy,omitempty"`
-	Quota        *QuotaSnapshot `json:"quota,omitempty"`
+	ID              string         `json:"id,omitempty"`
+	State           string         `json:"state,omitempty"`
+	Code            string         `json:"code,omitempty"`
+	Output          string         `json:"output,omitempty"`
+	Auth            string         `json:"auth,omitempty"`
+	CheckedAt       int64          `json:"checkedAt,omitempty"`
+	SandboxReady    bool           `json:"sandboxReady,omitempty"`
+	Busy            bool           `json:"busy,omitempty"`
+	QuotaRefreshing bool           `json:"quotaRefreshing,omitempty"`
+	Quota           *QuotaSnapshot `json:"quota,omitempty"`
 }
 
 type QuotaSnapshot struct {
@@ -73,6 +74,7 @@ type QuotaSnapshot struct {
 
 type QuotaWindow struct {
 	Bucket             string `json:"bucket"`
+	PlanType           string `json:"planType,omitempty"`
 	Window             string `json:"window"`
 	UsedPercent        int    `json:"usedPercent"`
 	RemainingPercent   int    `json:"remainingPercent"`

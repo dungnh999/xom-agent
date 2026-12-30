@@ -60,7 +60,8 @@ func (w *worker) accountInfo() workerrpc.Result {
 	if status == "" {
 		status = "unknown"
 	}
-	info := workerrpc.Result{Auth: status, CheckedAt: w.checkedAt, SandboxReady: w.sandboxOK, Busy: w.current.Active() || w.quotaRunning}
+	info := workerrpc.Result{Auth: status, CheckedAt: w.checkedAt, SandboxReady: w.sandboxOK,
+		Busy: w.current.Active() || w.quotaRunning, QuotaRefreshing: w.quotaRunning}
 	if w.quota.Fresh(time.Now()) && status == "authenticated" && w.sandboxOK {
 		info.Quota = w.quota
 	}

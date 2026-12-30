@@ -13,10 +13,11 @@ type Event = { id: number; taskId: string; accountId: string; subject?: string; 
 type Account = {
   id: string; enabled: boolean; status: string; checkedAt?: number; sandboxReady?: boolean;
   taskId?: string; taskTitle?: string; lastError?: string; quota?: QuotaSnapshot; canResume: boolean; holdVersion: number;
+  busy: boolean; quotaRefreshing?: boolean;
 };
 type QuotaSnapshot = { readAtMillis: number; usageAllowed?: boolean; windows?: QuotaWindow[] };
 type QuotaWindow = {
-  bucket: string; window: string; usedPercent: number; remainingPercent: number;
+  bucket: string; window: string; planType?: string; usedPercent: number; remainingPercent: number;
   windowDurationMins: number | null; resetsAt: number | null;
 };
 
@@ -388,12 +389,33 @@ export function AccountAssignment({ path, initial, inherit = false }: { path: st
 
 const accountLabels: Record<string, string> = {
   ready: 'Sẵn sàng', running: 'Đang chạy', quota_limited: 'Hết quota', login_required: 'Cần đăng nhập',
-  offline: 'Ngoại tuyến', disabled: 'Đã tắt',
+  offline: 'Ngoại tuyến', disabled: 'Đã tắt', checking: 'Đang kiểm tra',
 };
 
 const vietnamTime = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium',
 });
+
+function quotaWindowLabel(item: QuotaWindow) {
+  const minutes = item.windowDurationMins;
+  if (minutes === null) return item.window === 'primary' ? 'Cửa sổ chính' : 'Cửa sổ phụ';
+  if (minutes % 1440 === 0) return `${minutes / 1440} ngày`;
+  if (minutes % 60 === 0) return `${minutes / 60} giờ`;
+  return `${minutes} phút`;
+}
+
+function countdownLabel(seconds: number) {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor(seconds / 3600) % 24;
+  const minutes = Math.floor(seconds / 60) % 60;
+  if (days > 0) return `Còn ${days} ngày ${hours} giờ ${minutes} phút`;
+  return `Còn ${hours} giờ ${minutes} phút ${seconds % 60} giây`;
+}
+
+const planLabels: Record<string, string> = {
+  free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', team: 'Team', business: 'Business',
+  enterprise: 'Enterprise', edu: 'Edu',
+};
 
 function QuotaWindows({ quota }: { quota?: QuotaSnapshot }) {
   const [now, setNow] = useState(Date.now);
@@ -412,13 +434,13 @@ function QuotaWindows({ quota }: { quota?: QuotaSnapshot }) {
         const seconds = item.resetsAt === null ? null : Math.max(0, Math.ceil(item.resetsAt - now / 1000));
         return <li key={`${item.bucket}:${item.window}`} className="card pad">
           <div className="row between">
-            <strong className="break-all">{item.bucket} · {item.window === 'primary' ? 'Chính' : 'Phụ'}</strong>
-            <small>{item.windowDurationMins === null ? 'Thời lượng: Unknown' : `${item.windowDurationMins} phút`}</small>
+            <strong>{quotaWindowLabel(item)}</strong>
+            <small className="break-all">{item.bucket === 'codex' ? 'Codex' : item.bucket}</small>
           </div>
+          {item.planType && <small>Gói {planLabels[item.planType] ?? item.planType}</small>}
           <p>Đã dùng {item.usedPercent}% · Còn {item.remainingPercent}%</p>
           <small>{item.resetsAt === null ? 'Reset: Unknown' : `Reset lúc ${vietnamTime.format(item.resetsAt * 1000)} (giờ Việt Nam)`}</small>
-          {seconds !== null && <p>{seconds === 0 ? 'Đang chờ dữ liệu mới' :
-            `Còn ${Math.floor(seconds / 3600)} giờ ${Math.floor(seconds / 60) % 60} phút ${seconds % 60} giây`}</p>}
+          {seconds !== null && <p>{seconds === 0 ? 'Đang chờ dữ liệu mới' : countdownLabel(seconds)}</p>}
         </li>;
       })}
     </ul>
@@ -450,19 +472,20 @@ function AccountCard({ id }: { id: string }) {
   return <Panel title={`ChatGPT Account ${id}`}>
     {(!data || account.error) ? <QueryStatus error={account.error} onRetry={account.reload} /> : <div className="stack">
       <div className="row"><span className="avatar square"><KeyRound className="icon" /></span>
-        <span className={`badge ${data.status === 'ready' ? 'green' : 'amber'}`} role="status">{accountLabels[data.status]}</span></div>
+        <span className={`badge ${data.status === 'ready' ? 'green' : 'amber'}`} role="status">{accountLabels[data.status]}</span>
+        {data.quotaRefreshing && <small>Đang cập nhật quota</small>}</div>
       <div className="kv">
         <div><span>Runtime</span><b>Codex CLI · Worker {id}</b></div>
         <div><span>Sandbox</span><b>{data.sandboxReady ? 'Đã kiểm tra' : 'Chưa xác nhận'}</b></div>
         <div><span>Lần kiểm tra xác thực</span><b>{data.checkedAt ? new Date(data.checkedAt * 1000).toLocaleString('vi-VN') : 'Chưa có'}</b></div>
-        <div><span>Agent mặc định</span><b>{agents.data ? agents.data.filter(agent => agent.accountId === id).map(agent => agent.name).join(', ') || 'Chưa phân công' : 'Chưa có dữ liệu'}</b></div>
+        <div><span>Agent mặc định</span><b className="min-w-0 break-words">{agents.data ? agents.data.filter(agent => agent.accountId === id).map(agent => agent.name).join(', ') || 'Chưa phân công' : 'Chưa có dữ liệu'}</b></div>
         {data.taskId && <div><span>Task hiện tại</span><a className="underline break-words" href={`#task-detail?id=${encodeURIComponent(data.taskId)}`}>{data.taskTitle}</a></div>}
         {data.lastError && <div><span>Lỗi gần nhất</span><b>{describe(data.lastError)}</b></div>}
       </div>
       {data.enabled && <QuotaWindows quota={data.quota} />}
       <div className="actions">
-        <Button disabled={busy || !data.enabled || data.status === 'running'} onClick={() => void update('check')}>Kiểm tra</Button>
-        <Button disabled={busy || !!data.taskId || data.status === 'running'} onClick={() => void update('toggle')}>{data.enabled ? 'Tắt tài khoản' : 'Bật tài khoản'}</Button>
+        <Button disabled={busy || !data.enabled || data.busy || !!data.taskId} onClick={() => void update('check')}>Kiểm tra</Button>
+        <Button disabled={busy || !!data.taskId || data.busy} onClick={() => void update('toggle')}>{data.enabled ? 'Tắt tài khoản' : 'Bật tài khoản'}</Button>
       </div>
       {(data.status === 'quota_limited' || data.canResume) && <div className="stack">
         <label className="row"><input type="checkbox" checked={confirmed} onChange={event => setConfirmedVersion(event.target.checked ? data.holdVersion : undefined)} />
@@ -478,7 +501,7 @@ function AccountCard({ id }: { id: string }) {
 export function Accounts() {
   return <>
     <PageHeader title={titles.accounts} description="Quản lý hai Worker native. Tổng cộng một task chạy đồng thời." />
-    <div className="grid two">
+    <div className="grid account-grid">
       <AccountCard id="01" /><AccountCard id="02" />
     </div>
     <p className="muted mt-4">Đăng nhập và đăng xuất trong terminal VPS của từng Worker. Hạn mức và credits quản lý trong ChatGPT hoặc Codex.</p>

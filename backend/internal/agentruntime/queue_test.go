@@ -11,11 +11,12 @@ import (
 )
 
 type fakeNative struct {
-	results   map[string]workerrpc.Result
-	starts    int
-	dropStart bool
-	lastStart workerrpc.Request
-	offline   bool
+	results         map[string]workerrpc.Result
+	starts          int
+	dropStart       bool
+	lastStart       workerrpc.Request
+	offline         bool
+	quotaRefreshing bool
 }
 
 func (w *fakeNative) Call(_ context.Context, input workerrpc.Request) (workerrpc.Result, error) {
@@ -25,7 +26,7 @@ func (w *fakeNative) Call(_ context.Context, input workerrpc.Request) (workerrpc
 	result, exists := w.results[input.ID]
 	switch input.Action {
 	case "account":
-		return workerrpc.Result{Auth: "authenticated", SandboxReady: true}, nil
+		return workerrpc.Result{Auth: "authenticated", SandboxReady: true, Busy: w.quotaRefreshing, QuotaRefreshing: w.quotaRefreshing}, nil
 	case "start":
 		w.lastStart = input
 		if !exists {

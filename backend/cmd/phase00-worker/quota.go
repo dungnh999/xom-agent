@@ -116,6 +116,7 @@ type appServerLimitWindow struct {
 
 type appServerLimit struct {
 	ID                  string                `json:"limitId"`
+	PlanType            string                `json:"planType"`
 	Primary             *appServerLimitWindow `json:"primary"`
 	Secondary           *appServerLimitWindow `json:"secondary"`
 	ReachedType         json.RawMessage       `json:"rateLimitReachedType"`
@@ -210,6 +211,10 @@ func (r appServerQuotaResponse) snapshot(notice *appServerLimit, started int64) 
 		if !workerrpc.ValidText(id, 120) {
 			continue
 		}
+		planType := ""
+		if workerrpc.ValidText(bucket.PlanType, 40) {
+			planType = bucket.PlanType
+		}
 		for _, entry := range []struct {
 			name string
 			data *appServerLimitWindow
@@ -224,7 +229,7 @@ func (r appServerQuotaResponse) snapshot(notice *appServerLimit, started int64) 
 			if window.ResetsAt != nil && (*window.ResetsAt <= 0 || *window.ResetsAt > 253402300799) {
 				window.ResetsAt = nil
 			}
-			result.Windows = append(result.Windows, workerrpc.QuotaWindow{Bucket: id, Window: entry.name,
+			result.Windows = append(result.Windows, workerrpc.QuotaWindow{Bucket: id, Window: entry.name, PlanType: planType,
 				UsedPercent: *window.UsedPercent, RemainingPercent: 100 - *window.UsedPercent,
 				WindowDurationMins: window.Duration, ResetsAt: window.ResetsAt})
 		}

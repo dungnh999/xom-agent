@@ -33,6 +33,7 @@
 .sidebar-footer b { font-size: 11px; }
 .panel-min { min-height: 200px; }
 .placeholder-terminal { min-height: 330px; }
+.account-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr)); align-items: start; }
 .preview-shell:has(.mockup-page) { grid-template-columns: minmax(0, 1fr); }
 
 .mockup-page {

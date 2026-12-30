@@ -11,17 +11,19 @@ import (
 )
 
 type accountView struct {
-	ID           string                   `json:"id"`
-	Enabled      bool                     `json:"enabled"`
-	Status       string                   `json:"status"`
-	CheckedAt    int64                    `json:"checkedAt,omitempty"`
-	TaskID       string                   `json:"taskId,omitempty"`
-	TaskTitle    string                   `json:"taskTitle,omitempty"`
-	LastError    string                   `json:"lastError,omitempty"`
-	Quota        *workerrpc.QuotaSnapshot `json:"quota,omitempty"`
-	SandboxReady bool                     `json:"sandboxReady"`
-	CanResume    bool                     `json:"canResume"`
-	HoldVersion  int64                    `json:"holdVersion"`
+	ID              string                   `json:"id"`
+	Enabled         bool                     `json:"enabled"`
+	Status          string                   `json:"status"`
+	CheckedAt       int64                    `json:"checkedAt,omitempty"`
+	TaskID          string                   `json:"taskId,omitempty"`
+	TaskTitle       string                   `json:"taskTitle,omitempty"`
+	LastError       string                   `json:"lastError,omitempty"`
+	Quota           *workerrpc.QuotaSnapshot `json:"quota,omitempty"`
+	SandboxReady    bool                     `json:"sandboxReady"`
+	CanResume       bool                     `json:"canResume"`
+	HoldVersion     int64                    `json:"holdVersion"`
+	Busy            bool                     `json:"busy"`
+	QuotaRefreshing bool                     `json:"quotaRefreshing,omitempty"`
 }
 
 func validAccount(id string) bool {
@@ -60,6 +62,7 @@ func (s *Service) account(ctx context.Context, id string) (accountView, error) {
 		return view, nil
 	}
 	view.SandboxReady = info.SandboxReady
+	view.Busy, view.QuotaRefreshing = info.Busy, info.QuotaRefreshing
 	if info.Quota.Fresh(time.Now()) {
 		view.Quota = info.Quota
 	}
@@ -68,8 +71,10 @@ func (s *Service) account(ctx context.Context, id string) (accountView, error) {
 	switch {
 	case blocked == "usage_limited":
 		view.Status = "quota_limited"
-	case info.Busy || view.TaskID != "":
+	case view.TaskID != "":
 		view.Status = "running"
+	case info.Busy && !info.QuotaRefreshing:
+		view.Status = "checking"
 	case info.Auth == "login_required" || blocked == "chatgpt_login_required":
 		view.Status = "login_required"
 	case !info.SandboxReady:
