@@ -33,9 +33,46 @@
 .sidebar-footer b { font-size: 11px; }
 .panel-min { min-height: 200px; }
 .placeholder-terminal { min-height: 330px; }
-.preview-placeholder { margin-inline: auto; width: 100%; }
-.preview-placeholder.tablet { max-width: 768px; }
-.preview-placeholder.mobile { max-width: 390px; }
+.preview-shell:has(.mockup-page) { grid-template-columns: minmax(0, 1fr); }
+
+.mockup-page {
+    --mockup-accent: #4338ca;
+    --mockup-tint: #eef2ff;
+    box-sizing: border-box;
+    width: min(100%, 960px);
+    min-width: 0;
+    border: 1px solid #d6dce8;
+    border-radius: 12px;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    background: #fff;
+    color: #19213a;
+    container-type: inline-size;
+}
+.mockup-page[data-device="tablet"] { max-width: 720px; }
+.mockup-page[data-device="mobile"] { max-width: 390px; }
+.mockup-page[data-accent="teal"] { --mockup-accent: #0f766e; --mockup-tint: #ecfdf5; }
+.mockup-page[data-accent="blue"] { --mockup-accent: #1d4ed8; --mockup-tint: #eff6ff; }
+.mockup-page[data-accent="amber"] { --mockup-accent: #92400e; --mockup-tint: #fffbeb; }
+.mockup-brand { padding: 16px clamp(14px, 5cqw, 44px); font-weight: 700; }
+.mockup-hero { padding: clamp(24px, 8cqw, 72px) clamp(14px, 6cqw, 54px); background: var(--mockup-tint); }
+.mockup-hero h2 { max-width: 22ch; font-size: clamp(1.55rem, 5.6cqw, 3.35rem); line-height: 1.12; }
+.mockup-hero p { max-width: 60ch; margin-top: 12px; }
+.mockup-cta {
+    display: inline-block; padding: 10px 16px; margin-top: 18px; border-radius: 8px;
+    color: #fff; background: var(--mockup-accent); font-weight: 650;
+}
+.mockup-hero .mockup-disclosure { font-size: 0.85rem; color: #47536b; }
+.mockup-content { display: grid; gap: 22px; padding: clamp(14px, 5cqw, 44px); }
+.mockup-highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 12px; list-style: none; padding: 0; margin: 0; }
+.mockup-highlights li { padding: 14px; border: 1px solid #d6dce8; border-radius: 8px; }
+.mockup-highlights p, .mockup-faq p { margin-top: 6px; }
+.mockup-page table { min-width: 0; color: inherit; }
+.mockup-page th, .mockup-page td { border-color: #d6dce8; white-space: normal; }
+.mockup-page thead th { background: var(--mockup-tint); color: #19213a; }
+.mockup-page tbody th { background: #fff; color: #19213a; }
+.mockup-faq details { padding: 10px 0; border-bottom: 1px solid #d6dce8; }
+.mockup-faq summary { cursor: pointer; font-weight: 650; }
 
 @media (max-width: 600px) {
   .shell:not(.menu-open) .sidebar { visibility: hidden; }

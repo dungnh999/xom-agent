@@ -66,6 +66,23 @@ func (s *Service) Register(mux *http.ServeMux, owner *auth.Service) {
 			respond(w, http.StatusNoContent, nil, err)
 		}
 	})))
+	mux.HandleFunc("GET "+workflowPath+"/mockup", owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		view, err := s.mockup(r.Context(), r.PathValue("projectID"))
+		respond(w, http.StatusOK, view, err)
+	}))
+	mux.Handle("POST "+workflowPath+"/mockup", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		if decode(w, r, new(struct{})) {
+			respond(w, http.StatusNoContent, nil, s.startMockup(r.Context(), r.PathValue("projectID")))
+		}
+	})))
+	mux.Handle("POST "+workflowPath+"/design-approval", auth.Protect(owner.RequireOwner(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Version string `json:"version"`
+		}
+		if decode(w, r, &input) {
+			respond(w, http.StatusNoContent, nil, s.approveDesign(r.Context(), r.PathValue("projectID"), input.Version))
+		}
+	})))
 	read("tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
 		task, err := s.task(r.Context(), r.PathValue("id"))
 		respond(w, http.StatusOK, task, err)

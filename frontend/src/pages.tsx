@@ -6,7 +6,7 @@ import { readAudit, signIn, type AuditEvent, type Owner, type OwnerSession } fro
 import { dashboardStats, titles, type Route } from './routes';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { Accounts, AgentDetail, Agents, LiveLogs, TaskDetail } from './runtime-pages';
-import { ProjectCreate, ProjectDetail, ProjectPipeline, Projects, ProjectTasksRoute } from './project-pages';
+import { ProjectCreate, ProjectDetail, ProjectPipeline, ProjectPreview, Projects, ProjectTasksRoute } from './project-pages';
 
 type Health = 'loading' | 'online' | 'offline' | 'error';
 
@@ -159,26 +159,6 @@ function Settings({ theme, setTheme, owner }: ThemeProps & { owner: Owner }) {
   );
 }
 
-function Preview() {
-  const [device, setDevice] = useState('desktop');
-  return (
-    <>
-      <PageHeader title="Product Preview" description="Xem thử giao diện sản phẩm trên nhiều thiết bị.">
-        <Button variant="primary" disabled>Gửi nghiệm thu</Button>
-      </PageHeader>
-      <div className="card pad">
-        <div className="filters">
-          {['desktop', 'tablet', 'mobile'].map(value => (
-            <Button key={value} aria-pressed={value === device} variant={value === device ? 'primary' : 'default'}
-              className="capitalize" onClick={() => setDevice(value)}>{value}</Button>
-          ))}
-        </div>
-        <div className={`preview-placeholder ${device}`}><Empty>Chưa có bản build để xem trước</Empty></div>
-      </div>
-    </>
-  );
-}
-
 const pendingLayouts = {
   chat: ['Conversation', 'Thành viên dự án'],
   git: ['Commit history', 'Changes'],
@@ -320,7 +300,7 @@ export function WorkspacePage({ route, theme, setTheme, health, owner }: ThemePr
     case 'task-detail': return <TaskDetail />;
     case 'agents': return <Agents />;
     case 'agent-detail': return <AgentDetail />;
-    case 'preview': return <Preview />;
+    case 'preview': return <ProjectPreview />;
     case 'projects': return <Projects />;
     case 'files':
     case 'source': return (

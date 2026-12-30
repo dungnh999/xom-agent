@@ -1,6 +1,7 @@
 import { FolderOpen, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from './components/ui/button';
+import { DesignMockup, type Mockup, type PreviewDevice } from './design-mockup';
 import { Empty, PageHeader, Panel, RouteButton } from './page-layout';
 import { projectLink, projectTasksLink, useHashID } from './route-state';
 import { Tasks } from './runtime-pages';
@@ -77,6 +78,7 @@ function LoadStatus({ error, reload }: { error?: string; reload: () => void }) {
 function Status({ value }: { value: string }) {
   const labels: Record<string, string> = {
     planning: 'Đang lập kế hoạch', designing: 'Đang thiết kế', design_ready: 'Đã có đề xuất thiết kế',
+    design_approved: 'Đã duyệt thiết kế',
   };
   return <span className="badge amber"><i className="dot" />{labels[value] ?? value}</span>;
 }
@@ -212,8 +214,10 @@ function SelectedProject({ id }: { id: string }) {
 }
 
 const pipelineLink = (id: string) => `#pipeline?id=${encodeURIComponent(id)}`;
+const previewLink = (id: string) => `#preview?id=${encodeURIComponent(id)}`;
+const taskLink = (id: string) => `#task-detail?id=${encodeURIComponent(id)}`;
 
-function ProjectNav({ id, current }: { id: string; current: 'overview' | 'pipeline' }) {
+function ProjectNav({ id, current }: { id: string; current: 'overview' | 'pipeline' | 'preview' }) {
   return <nav className="filters" aria-label="Điều hướng dự án">
     <Button variant={current === 'overview' ? 'primary' : 'default'} asChild>
       <a href={projectLink(id)} aria-current={current === 'overview' ? 'page' : undefined}>Tổng quan</a>
@@ -222,9 +226,12 @@ function ProjectNav({ id, current }: { id: string; current: 'overview' | 'pipeli
       <a href={pipelineLink(id)} aria-current={current === 'pipeline' ? 'page' : undefined}>Pipeline</a>
     </Button>
     <Button asChild><a href={projectTasksLink(id)}>Tasks</a></Button>
-    {['Chat', 'Files', 'Logs', 'Preview'].map(label => (
+    {['Chat', 'Files', 'Logs'].map(label => (
       <Button key={label} disabled title="Chưa kết nối với dự án">{label}</Button>
     ))}
+    <Button variant={current === 'preview' ? 'primary' : 'default'} asChild>
+      <a href={previewLink(id)} aria-current={current === 'preview' ? 'page' : undefined}>Preview</a>
+    </Button>
   </nav>;
 }
 
@@ -265,6 +272,7 @@ function PipelineView({ project, path }: { project: Project; path: string }) {
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const data = query.data;
+  const designReady = data?.stages.some(stage => stage.step === 4 && stage.state === 'passed');
   async function submit(endpoint: 'start' | 'plan-review', payload: object = {}) {
     if (action) return;
     setAction(true);
@@ -288,6 +296,7 @@ function PipelineView({ project, path }: { project: Project; path: string }) {
     <PageHeader title={titles.pipeline} description={project.name}>
       {data?.stages.length === 0 && project.mode !== 'manual' &&
         <Button variant="primary" disabled={action} onClick={() => void submit('start')}>Bắt đầu lập kế hoạch</Button>}
+      {designReady && <Button variant="primary" asChild><a href={previewLink(project.id)}>Xem mockup thiết kế</a></Button>}
     </PageHeader>
     <ProjectNav id={project.id} current="pipeline" />
     {error && <p role="alert" className="mb-4">{error}</p>}
@@ -305,7 +314,7 @@ function PipelineView({ project, path }: { project: Project; path: string }) {
                 const flavor = stage.state === 'passed' ? 'done' :
                   ['dispatching', 'running'].includes(stage.state) ? 'running' : 'waiting';
                 return <li key={stage.id} className={`stage ${flavor} flex-wrap`}>
-                  <div className="list-body"><a href={`#task-detail?id=${encodeURIComponent(stage.id)}`}><strong>{stage.title}</strong></a>
+                  <div className="list-body"><a href={taskLink(stage.id)}><strong>{stage.title}</strong></a>
                     <small>{workflowAgents[stage.agentId] ?? stage.agentId}</small></div>
                   <span className={`badge ${flavor === 'done' ? 'green' : flavor === 'running' ? 'purple' : ''}`}>{status}</span>
                 </li>;
@@ -334,6 +343,93 @@ function PipelineView({ project, path }: { project: Project; path: string }) {
           </div>
         </Panel>
       </div>}
+  </>;
+}
+
+type PreviewData = {
+  designId?: string;
+  designReady: boolean;
+  taskId?: string;
+  state?: string;
+  version?: string;
+  approved: boolean;
+  mockup?: Mockup;
+};
+
+const devices: { id: PreviewDevice; label: string }[] = [
+  { id: 'desktop', label: 'Desktop' }, { id: 'tablet', label: 'Tablet' }, { id: 'mobile', label: 'Điện thoại' },
+];
+
+export function ProjectPreview() {
+  const id = useHashID();
+  return id ? <SelectedPreview key={id} id={id} /> : <>
+    <PageHeader title={titles.preview} description="Mở một dự án để xem mockup.">
+      <RouteButton to="projects">Danh sách dự án</RouteButton>
+    </PageHeader>
+  </>;
+}
+
+function SelectedPreview({ id }: { id: string }) {
+  const path = `/${encodeURIComponent(id)}`;
+  const project = useProjects<Project>(path);
+  return project.data ? <PreviewView project={project.data} path={path + '/workflow'} /> : <>
+    <PageHeader title={titles.preview} description="Mockup thiết kế" />
+    <LoadStatus error={project.error} reload={project.reload} />
+  </>;
+}
+
+function PreviewView({ project, path }: { project: Project; path: string }) {
+  const query = useProjects<PreviewData>(path + '/mockup', 3000);
+  const [device, setDevice] = useState<PreviewDevice>('desktop');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const data = query.data;
+  async function submit(endpoint: 'mockup' | 'design-approval', payload: object = {}) {
+    if (pending) return;
+    setPending(true);
+    setError('');
+    try {
+      await requestProject(`${path}/${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Xom-Request': '1' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(8000),
+      });
+      query.reload();
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+  return <>
+    <PageHeader title={titles.preview} description={project.name}>
+      {data?.designReady && !data.taskId &&
+        <Button variant="primary" disabled={pending} onClick={() => void submit('mockup')}>Tạo mockup</Button>}
+      {data?.designReady && data.designId &&
+        <Button asChild><a href={taskLink(data.designId)}>Đọc đề xuất</a></Button>}
+      {data?.mockup && !data.approved &&
+        <Button variant="primary" disabled={pending} onClick={() => void submit('design-approval', { version: data.version })}>
+          Duyệt thiết kế
+        </Button>}
+      {data?.approved && <span className="badge green" role="status">Đã duyệt thiết kế</span>}
+    </PageHeader>
+    <ProjectNav id={project.id} current="preview" />
+    {error && <p role="alert" className="mb-4">{error}</p>}
+    {!data ? <LoadStatus error={query.error} reload={query.reload} /> : data.mockup ?
+      <Panel title="Mockup thiết kế">
+        <p className="muted mb-3">Bản xem bố cục và nội dung trước khi triển khai.</p>
+        <div className="filters" role="group" aria-label="Kích thước thiết bị">
+          {devices.map(option => <Button key={option.id} disabled={pending} aria-pressed={device === option.id}
+            variant={device === option.id ? 'primary' : 'default'} onClick={() => setDevice(option.id)}>{option.label}</Button>)}
+        </div>
+        <DesignMockup name={project.name} spec={data.mockup} device={device} />
+      </Panel> :
+      <Panel title="Mockup thiết kế" action={data.taskId &&
+        <Button asChild><a href={taskLink(data.taskId)}>Chi tiết task</a></Button>}>
+        <Empty>{data.state ? <span role="status">{workflowLabels[data.state] ?? data.state}</span> :
+          data.designReady ? 'Tạo mockup để xem bố cục từ đề xuất thiết kế.' : 'Chờ Designer hoàn tất đề xuất.'}</Empty>
+      </Panel>}
   </>;
 }
 

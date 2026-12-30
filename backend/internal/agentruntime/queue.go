@@ -42,7 +42,7 @@ func (s *Service) step(ctx context.Context) error {
 	switch task.State {
 	case "dispatching":
 		input.Action, input.Instruction, input.Prompt, input.Timeout = "start", task.instruction, task.Prompt, task.timeout
-		if task.workflowStep == planStep && input.Timeout == defaultTaskTimeoutSeconds {
+		if (task.workflowStep == planStep || task.workflowStep == mockupStep) && input.Timeout == defaultTaskTimeoutSeconds {
 			input.Timeout = workerrpc.MaxTaskTimeoutSeconds
 		}
 	case "cancelling":
@@ -116,7 +116,7 @@ func (s *Service) claim(ctx context.Context) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	if task.workflowStep > 0 {
+	if task.workflowStep > 0 && task.workflowStep != mockupStep {
 		task.Prompt, err = workflowPrompt(ctx, tx, task)
 		if err != nil {
 			return Task{}, err
@@ -134,6 +134,14 @@ func (s *Service) claim(ctx context.Context) (Task, error) {
 }
 
 func (s *Service) transition(ctx context.Context, task Task, state, code, output string) error {
+	if state == "passed" && task.workflowStep == mockupStep {
+		normalized, err := normalizeMockup(output)
+		if err != nil {
+			state, code, output = "failed", "invalid_mockup", ""
+		} else {
+			output = normalized
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

@@ -148,4 +148,51 @@ func TestPlanningWorkflowRequiresReviewOfCurrentPlan(t *testing.T) {
 	if err := s.db.QueryRow("SELECT status FROM project WHERE id='project'").Scan(&status); err != nil || status != "design_ready" {
 		t.Fatalf("project status: %q, %v", status, err)
 	}
+	if err := s.startMockup(ctx, "project"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.startMockup(ctx, "project"); err != nil {
+		t.Fatal("repeat mockup request:", err)
+	}
+	view, err := s.mockup(ctx, "project")
+	if err != nil || !view.DesignReady || view.DesignID != design.ID || view.State != "queued" {
+		t.Fatalf("unexpected mockup view: %+v, %v", view, err)
+	}
+	if err := s.approveDesign(ctx, "project", view.Version); !errors.Is(err, errState) {
+		t.Fatalf("approved an unfinished mockup: %v", err)
+	}
+	task, err := s.task(ctx, view.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task = stepTest(t, s, task, "running")
+	if !worker.lastStart.Valid() || !strings.Contains(worker.lastStart.Prompt, design.Output) {
+		t.Fatal("mockup job did not receive the completed design")
+	}
+	worker.results[task.runID] = workerrpc.Result{ID: task.runID, State: "passed", Output: "incomplete JSON"}
+	task = stepTest(t, s, task, "failed")
+	if task.Code != "invalid_mockup" {
+		t.Fatalf("invalid mockup result: %q", task.Code)
+	}
+	if err := s.changeTask(ctx, task.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	task = stepTest(t, s, task, "running")
+	worker.results[task.runID] = workerrpc.Result{ID: task.runID, State: "passed", Code: "ok", Output: `{
+		"headline":"So sánh VPS","intro":"Chọn cấu hình phù hợp.","cta":"Xem gói","accent":"teal",
+		"columns":["Gói","Giá"],"rows":[["Gói A","Cần xác nhận"]],"disclosure":"Tiếp thị liên kết"
+	}`}
+	stepTest(t, s, task, "passed")
+	if err := s.approveDesign(ctx, "project", view.Version); !errors.Is(err, errState) {
+		t.Fatalf("approved a stale mockup version: %v", err)
+	}
+	if err := s.approveDesign(ctx, "project", task.runID); err != nil {
+		t.Fatal(err)
+	}
+	closeDB()
+	s, closeDB = openRuntime(t, path, worker)
+	view, err = s.mockup(ctx, "project")
+	if err != nil || !view.Approved || view.Version != task.runID || !json.Valid(view.Mockup) {
+		t.Fatalf("mockup approval was not restored: %+v, %v", view, err)
+	}
 }

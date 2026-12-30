@@ -28,6 +28,7 @@ const codeLabel: Record<string, string> = {
   plan_revision_requested: 'Owner yêu cầu sửa kế hoạch.',
   worker_interrupted: 'Worker đã bị gián đoạn.',
   worker_rejected_request: 'Worker từ chối yêu cầu. Kiểm tra phiên bản Worker trên VPS rồi chạy lại.',
+  invalid_mockup: 'Designer trả về dữ liệu mockup không hợp lệ. Hãy chạy lại task.',
   invalid_input: 'Kiểm tra lại dữ liệu đã nhập.',
   not_found: 'Không tìm thấy dữ liệu.',
   project_not_found: 'Không tìm thấy dự án.',
@@ -225,7 +226,9 @@ function SelectedTask({ id }: { id: string }) {
           ? <Button asChild><a href={projectTasksLink(task.projectId)}>Task Board</a></Button>
           : <RouteButton to="tasks">Task Board</RouteButton>}
       </PageHeader>
-      {(!task || query.error) ? <QueryStatus error={query.error} onRetry={query.reload} /> : <div className="grid two">
+      {(!task || query.error) ? <QueryStatus error={query.error} onRetry={query.reload} /> : <div className="stack">
+        {task.output && <Panel title="Kết quả"><div className="whitespace-pre-wrap break-words leading-relaxed">{task.output}</div></Panel>}
+        <div className="grid two">
         <Panel title="Mô tả"><p className="whitespace-pre-wrap break-words">{task.prompt}</p></Panel>
         <Panel title="Thuộc tính">
           <div className="stack">
@@ -241,7 +244,7 @@ function SelectedTask({ id }: { id: string }) {
             {error && <p role="alert">{error}</p>}
           </div>
         </Panel>
-        <Panel title="Kết quả">{task.output ? <pre className="whitespace-pre-wrap break-words">{task.output}</pre> : <Empty>Chưa có kết quả</Empty>}</Panel>
+        </div>
       </div>}
     </>
   );
