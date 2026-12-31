@@ -6,4 +6,4 @@ exec docker run --init --rm -i --name xom-project-active --pull never \
   --security-opt no-new-privileges --pids-limit 192 --cpus 1 --memory 1280m \
   --memory-swap 1280m --shm-size 128m --log-driver none \
   --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777 \
-  --entrypoint /usr/bin/timeout xom-project:local -k 3s 300s node /opt/runner/main.mjs
+  --entrypoint /usr/bin/timeout xom-project:local -k 3s 915s node /opt/runner/main.mjs

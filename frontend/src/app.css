@@ -101,9 +101,28 @@
 @media (max-width: 850px) {
     .mockup-comparison { grid-template-columns: minmax(0, 1fr); }
 }
-.preview-shell:has(.remote-frame) { display: flex; justify-content: center; align-items: flex-start; min-height: 0; }
-.remote-frame { display: block; width: 100%; height: auto; cursor: pointer; }
-.remote-frame[data-device="tablet"] { max-width: 834px; }
-.remote-frame[data-device="mobile"] { max-width: 390px; }
+.review-studio:fullscreen, .review-studio.review-expanded {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    overflow: auto;
+    background: var(--bg);
+    padding: clamp(12px, 3vw, 32px);
+}
+.review-toolbar { position: sticky; top: 0; z-index: 2; background: var(--bg); padding-block: 8px; }
+.shell:has(.review-tab, .review-expanded) { grid-template-columns: minmax(0, 1fr); }
+.shell:has(.review-tab, .review-expanded) > .sidebar,
+.shell:has(.review-tab, .review-expanded) .topbar { display: none; }
+body:has(.review-expanded) { overflow: hidden; }
+.review-canvas {
+    overflow: auto;
+    height: clamp(260px, 68vh, 840px);
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--raised);
+}
+.review-frame { display: block; max-width: none; margin-inline: auto; cursor: crosshair; touch-action: none; }
+select.review-zoom { width: auto; }
 .tree button { overflow-wrap: anywhere; white-space: normal; }
 .field input[type="file"] { min-width: 0; max-width: 100%; }

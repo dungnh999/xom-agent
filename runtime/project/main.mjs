@@ -1,7 +1,8 @@
 // One disposable container per build or preview. Stdio is the only control channel.
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, readdirSync, lstatSync } from 'node:fs';
 import { resolve, relative, dirname, extname } from 'node:path';
@@ -35,12 +36,14 @@ function unpack(source) {
   symlinkSync('/opt/runner/node_modules', dir('node_modules'));
 }
 
-function run(command, args, cwd = root, timeout = 60000) {
+const execFileAsync = promisify(execFile);
+async function run(command, args, cwd = root, timeout = 60000) {
   note([command,...args].join(' '));
   try {
-    const out = execFileSync(command, args, {cwd,timeout,maxBuffer:128*1024,killSignal:'SIGKILL',
-      stdio:['ignore','pipe','pipe']});
-    note(out.toString().slice(-4096));
+    const child = execFileAsync(command, args, {cwd,timeout,maxBuffer:128*1024,killSignal:'SIGKILL'});
+    child.child.stdin.end();
+    const out = await child;
+    note(out.stdout.slice(-4096));
   } catch (error) {
     note(error.stdout?.toString().slice(-2048) ?? '');
     note(error.stderr?.toString().slice(-4096) ?? '');
@@ -74,14 +77,14 @@ async function compile() {
   if (hasWeb) {
     const ts = Object.keys(files).filter(name => /\.tsx?$/.test(name));
     if (ts.length) {
-      run('/opt/runner/node_modules/.bin/tsc',['--noEmit','--skipLibCheck','--target','ES2022',
+      await run('/opt/runner/node_modules/.bin/tsc',['--noEmit','--skipLibCheck','--target','ES2022',
         '--module','ESNext','--moduleResolution','bundler','--jsx','react-jsx',...ts]);
     }
     for (const name of Object.keys(files).filter(name=>/\.[cm]?js$/.test(name))) {
-      run('node',['--check',name],root,5000);
+      await run('node',['--check',name],root,5000);
     }
     const tests = Object.keys(files).filter(name=>/\.test\.[cm]?js$/.test(name));
-    if (tests.length) run('node',['--test','--test-concurrency=1',...tests],root,20000);
+    if (tests.length) await run('node',['--test','--test-concurrency=1',...tests],root,20000);
     if (ts.length || /type\s*=\s*["']module/i.test(readFileSync(resolve(web,'index.html'),'utf8'))) {
       note('vite build');
       await build({root:web,configFile:false,envFile:false,logLevel:'silent',
@@ -97,8 +100,8 @@ async function compile() {
     check(output['index.html'], 'missing web build');
   }
   if (go) {
-    run('go',['test','-trimpath','-tags','libsqlite3','-timeout','20s','./...'],go,90000);
-    run('go',['build','-trimpath','-ldflags=-s -w','-tags','libsqlite3','-o','/tmp/api','.'],go,90000);
+    await run('go',['test','-trimpath','-tags','libsqlite3','-timeout','20s','./...'],go,90000);
+    await run('go',['build','-trimpath','-ldflags=-s -w','-tags','libsqlite3','-o','/tmp/api','.'],go,90000);
     check(lstatSync('/tmp/api').size <= 16*1024*1024, 'API binary too large');
     output['$api'] = gzipSync(readFileSync('/tmp/api'),{level:2}).toString('base64');
   }
@@ -148,25 +151,37 @@ async function interact(input) {
   if (action==='open') await startPreview(width,heights[width]);
   else if (action==='resize') await page.setViewportSize({width,height:heights[width]});
   else if (action==='click') await page.mouse.click(x,y);
-  else if (action==='scroll') await page.mouse.wheel(0,y);
+  else if (action==='drag') {
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    try { await page.mouse.move(input.toX,input.toY,{steps:8}); }
+    finally { await page.mouse.up(); }
+  } else if (action==='scroll') {
+    await page.mouse.move(x,y);
+    await page.mouse.wheel(input.deltaX ?? 0,input.deltaY ?? 0);
+  }
   else if (action==='key') await page.keyboard.press(input.key);
   else if (action==='text') await page.keyboard.insertText(input.text);
   else if (action==='upload') {
     const target=page.uploadTarget ?? page.locator('input[type=file]').first();
-    await target.setInputFiles({name:input.image.mediaType==='image/png'?'input.png':'input.jpg',
-      mimeType:input.image.mediaType,buffer:Buffer.from(input.image.data,'base64')});
+    const file = input.file ?? {...input.image,name:input.image.mediaType==='image/png'?'input.png':'input.jpg'};
+    await target.setInputFiles({name:file.name,mimeType:file.mediaType,buffer:Buffer.from(file.data,'base64')});
     page.uploadTarget=null;
   } else check(action==='refresh','invalid action');
   await page.waitForTimeout(160);
   const frame=(await page.screenshot({type:'jpeg',quality:82})).toString('base64');
-  let exported;
+  let exported, exportName;
   if (download) {
-    const path=await download.path();
+    const item = download;
     download=null;
-    check(path && lstatSync(path).size<=4*1024*1024,'download too large');
-    exported=readFileSync(path).toString('base64');
+    const path=await item.path();
+    if (path && lstatSync(path).size<=4*1024*1024) {
+      exportName=item.suggestedFilename().replace(/[^\p{L}\p{N} ._-]/gu,'_').slice(0,120).trim() || 'preview.bin';
+      exported=readFileSync(path).toString('base64');
+    } else note('Download exceeds 4 MiB');
+    await item.delete();
   }
-  reply({ok:true,frame,exported});
+  reply({ok:true,frame,exported,exportName});
 }
 
 try {
@@ -177,7 +192,10 @@ try {
       files=input.files;
       unpack(files);
       if (input.action==='build') {
+        const deadline=setTimeout(()=>process.exit(124),300000);
+        deadline.unref();
         const web=await compile();
+        clearTimeout(deadline);
         reply({ok:true,web});
         break;
       }

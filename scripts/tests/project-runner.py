@@ -57,7 +57,8 @@ def preview(files, web, *actions):
 
 def fixture(folder):
     root = ROOT / "scripts/tests/projects" / folder
-    return {str(p.relative_to(root)): p.read_text() for p in root.rglob("*") if p.is_file()}
+    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
+            for p in root.rglob("*") if p.is_file()}
 
 
 static = {"index.html": '<!doctype html><html><body><script src="js/check.js"></script></body></html>',
@@ -79,6 +80,26 @@ web = build(static)
 if "JS_OK 0 0" not in preview(static, web)["log"]:
     raise RuntimeError("isolated JS preview failed")
 if not args.preflight:
+    studio = {"index.html": """<!doctype html>
+<style>body{margin:0;height:2500px} input,a{position:absolute;left:10px}
+#text{top:10px} #slider{top:50px;width:250px} #file{top:100px} #save{top:150px}</style>
+<input id="text" oninput="console.log('TEXT',this.value)">
+<input id="slider" type="range" oninput="console.log('RANGE',this.value)">
+<input id="file" type="file" onchange="console.log('FILE',this.files[0].name)">
+<a id="save" download="report.txt" href="data:text/plain,studio-export">Save</a>
+<script>window.addEventListener('scroll',()=>console.log('SCROLL',scrollY));</script>"""}
+    result = preview(studio, build(studio),
+        {"action": "click", "x": 50, "y": 20},
+        {"action": "text", "text": "Tiếng Việt"},
+        {"action": "drag", "x": 138, "y": 59, "toX": 235, "toY": 59},
+        {"action": "upload", "file": {"name": "sample.txt", "mediaType": "text/plain", "data": "b2s="}},
+        {"action": "scroll", "x": 320, "y": 300, "deltaY": 400},
+        {"action": "scroll", "x": 320, "y": 300, "deltaY": -800},
+        {"action": "click", "x": 30, "y": 159})
+    if (not all(marker in result["log"] for marker in ("TEXT Tiếng Việt", "RANGE 9", "FILE sample.txt", "SCROLL 400"))
+            or result.get("exportName") != "report.txt"
+            or base64.b64decode(result.get("exported", "")) != b"studio-export"):
+        raise RuntimeError("review studio interaction failed")
     photo = fixture("photo")
     web = build(photo)
     # Portable gray pixel PNG, generated from the standard library.

@@ -13,6 +13,7 @@ MVP mặc định dùng một tài khoản ChatGPT và sáu vai trò Agent. Owne
 | Account Manager & Quota Recovery | Tạm chốt · Auto-resume VPS PENDING | Worker 01 đã hiển thị hai cửa sổ quota thật. Theo dõi phần đối chiếu tên gói và tự resume khi có bằng chứng VPS. |
 | 04 — Full UI | PENDING | Hoàn thiện 25 layout theo thiết kế, nối API thật, tiếng Việt/English, trạng thái đầy đủ, tìm dự án/task và kiểm thử responsive. |
 | 05 — Developer Workspace | Advanced · Local PASS theo phạm vi kiểm thử · VPS PENDING | Source nhiều file, Git cục bộ, rollback, import GitHub công khai theo SHA, revision kèm ảnh, build/test offline, Firefox và API theo phiên. Cần nghiệm thu [trên VPS](docs/DEVELOPER_WORKSPACE_VPS.md) với Worker thật, import GitHub, đo tải và quota. QA thực thi vẫn thuộc giai đoạn sau. |
+| Product Review Studio | VPS PENDING | Toàn màn hình và tab Owner riêng, tương tác Firefox, zoom, truyền tệp, góp ý kèm ảnh và đối chiếu build. Nghiệm thu thời hạn phiên và hàng đợi theo [runbook VPS](docs/DEVELOPER_WORKSPACE_VPS.md). |
 | 06 — Production Hardening | PENDING | Security, audit, giới hạn tài nguyên đo được, backup/restore, unit/integration/E2E và kiểm tra đường dẫn, log, quyền. |
 | 07 — Deployment | PENDING | Production image, Compose, health checks và hướng dẫn triển khai tại `/opt/xom-agent` trên Ubuntu VPS. |
 | 08 — Real Product Validation | PENDING | Một Micro SaaS nhỏ đi từ yêu cầu đến release approval qua workflow thật. |

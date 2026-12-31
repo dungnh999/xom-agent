@@ -1,6 +1,6 @@
-import { InteractivePreview, readReference } from './interactive-preview';
+import { InteractivePreview, readReference, type ReviewImage } from './interactive-preview';
 import { FolderOpen, Plus } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from './components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from './components/ui/dialog';
 import { DesignMockup, type Mockup, type PreviewDevice } from './design-mockup';
@@ -607,16 +607,48 @@ function SelectedDeveloperWorkspace({ id, route }: { id: string; route: WorkRout
 }
 
 function DeveloperView({ project, route }: { project: Project; route: WorkRoute }) {
-  const [version, setVersion] = useState('');
+  const artifactParam = useHashID('artifact');
+  const [version, setVersion] = useState(artifactParam);
   const [selectedFile, setSelectedFile] = useState('index.html');
   const [device, setDevice] = useState<PreviewDevice>('desktop');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
+  const reviewTab = useHashID('studio') === '1' && route === 'preview';
+  const studio = useRef<HTMLElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [capture, setCapture] = useState<{ version: string; commit: string; device: PreviewDevice; image: ReviewImage }>();
+  const [baseline, setBaseline] = useState<typeof capture>();
   const path = `/${encodeURIComponent(project.id)}/developer`;
   const query = useProjects<WorkData>(version ? `${path}?version=${encodeURIComponent(version)}` : path, 4000);
   const data = query.data;
   const artifact = data?.artifact;
+  const attached = capture?.version === artifact?.version ? capture : undefined;
+  useEffect(() => {
+    const changed = () => setExpanded(document.fullscreenElement === studio.current);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.fullscreenElement) setExpanded(false);
+    };
+    document.addEventListener('fullscreenchange', changed);
+    window.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('fullscreenchange', changed);
+      window.removeEventListener('keydown', escape);
+    };
+  }, []);
+  async function toggleStudio() {
+    if (document.fullscreenElement === studio.current) {
+      await document.exitFullscreen();
+    } else if (expanded) {
+      setExpanded(false);
+    } else {
+      try {
+        await studio.current?.requestFullscreen();
+      } catch {
+        setExpanded(true);
+      }
+    }
+  }
   async function submit(action: 'start' | 'review' | 'import' | 'rollback', payload: object = {}) {
     if (pending) return;
     setPending(true);
@@ -629,6 +661,7 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
         signal: AbortSignal.timeout(32000),
       });
       setFeedback('');
+      setCapture(undefined);
       setVersion('');
       query.reload();
     } catch (cause) {
@@ -639,7 +672,7 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
   }
   const file = artifact && (Object.hasOwn(artifact.files,selectedFile) ? selectedFile : Object.keys(artifact.files)[0]);
   return <>
-    <PageHeader title={titles[route]} description={project.name}>
+    <PageHeader title={route === 'preview' ? 'Product Review Studio' : titles[route]} description={project.name}>
       <Button asChild><a href={pipelineLink(project.id)}>Pipeline</a></Button>
       {data?.canStart && <Button variant="primary" disabled={pending} onClick={() => void submit('start', { version: data.approvedVersion })}>Bắt đầu triển khai</Button>}
     </PageHeader>
@@ -677,7 +710,23 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
         </Panel>}
         {!artifact ? <Empty>{data.canStart ? 'Bắt đầu để tạo source và bản build đầu tiên.' :
           data.kind !== 'idea' && !data.imported ? 'Dự án cần luồng nhập repository có Owner duyệt. Chưa có bản import.' :
-          data.taskId ? 'Chờ Developer tạo bản build.' : 'Chờ Owner duyệt mockup.'}</Empty> : <>
+          data.taskId ? 'Chờ Developer tạo bản build.' : 'Chờ Owner duyệt mockup.'}</Empty> :
+        <section ref={studio} className={`stack${route === 'preview' ? ' review-studio' : ''}${expanded ? ' review-expanded' : ''}${reviewTab ? ' review-tab' : ''}`}>
+          {expanded && error && <p role="alert">{error}</p>}
+          {route === 'preview' && <div className="row between review-toolbar">
+            <h2>Product Review Studio</h2>
+            <div className="actions">
+              <Button onClick={() => void toggleStudio()}>{expanded ? 'Thoát toàn màn hình' : 'Toàn màn hình'}</Button>
+              {!reviewTab && <Button asChild><a target="_blank" rel="noopener noreferrer"
+                href={workspaceLink(project.id, 'preview') + '&studio=1' + (version ? '&artifact=' + encodeURIComponent(version) : '')}>Mở tab review</a></Button>}
+              {reviewTab && <Button asChild><a href={workspaceLink(project.id, 'preview')}>Về workspace</a></Button>}
+              {(data.review === 'pending' || data.review === 'approved') && <Button asChild variant="primary">
+                <a href="#review-feedback" onClick={event => { event.preventDefault(); document.getElementById('review-feedback')?.scrollIntoView(); document.getElementById('review-feedback')?.focus(); }}>
+                  Góp ý hoặc duyệt
+                </a>
+              </Button>}
+            </div>
+          </div>}
           <label className="field"><span>Phiên bản artifact</span>
             <select value={version} onChange={event => setVersion(event.target.value)}>
               <option value="">Mới nhất</option>
@@ -699,33 +748,51 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
               void submit('rollback', { current: data.latest, version: artifact.version })}>Khôi phục thành phiên bản mới</Button>}
             <pre className="card pad overflow-auto max-h-96" tabIndex={0}>{artifact.diff || 'Không có thay đổi tệp.'}</pre>
           </Panel>}
-          {route === 'preview' && <Panel title="Product Preview">
+          {route === 'preview' && <Panel title="Bản build">
             <div className="filters" role="group" aria-label="Kích thước thiết bị">
               {devices.map(option => <Button key={option.id} aria-pressed={device === option.id}
                 variant={device === option.id ? 'primary' : 'default'} onClick={() => setDevice(option.id)}>{option.label}</Button>)}
             </div>
-            {artifact.interactive ? <InteractivePreview key={artifact.version} version={artifact.version} path={path} device={device} /> :
+            {artifact.interactive ? <InteractivePreview key={artifact.version} version={artifact.version} path={path} device={device}
+              onCapture={image => setCapture({ image, version: artifact.version, commit: artifact.commit, device })} /> :
             <div className="preview-shell">
               <iframe title="Preview bản build" sandbox="" referrerPolicy="no-referrer" className="build-frame" data-device={device} srcDoc={artifact.preview} />
             </div>}
+          </Panel>}
+          {route === 'preview' && (attached || baseline) && <Panel title="Ảnh chụp và đối chiếu">
+            <div className="actions mb-3">
+              {attached && <Button disabled={baseline?.version === attached.version && baseline?.device === attached.device}
+                onClick={() => setBaseline(attached)}>Giữ làm bản đối chiếu</Button>}
+              {baseline && <Button onClick={() => setBaseline(undefined)}>Bỏ bản đối chiếu</Button>}
+              {attached && <Button onClick={() => setCapture(undefined)}>Bỏ ảnh góp ý</Button>}
+            </div>
+            {baseline && !attached && <p className="mb-3 muted">Chọn một phiên bản khác rồi chụp ở cùng kích thước để đối chiếu.</p>}
+            <div className="grid two">
+              {baseline && <figure className="m-0 min-w-0"><figcaption>Bản đối chiếu · {baseline.commit.slice(0, 12)} · {baseline.device}</figcaption>
+                <img className="w-full" alt="Ảnh bản đối chiếu" src={`data:${baseline.image.mediaType};base64,${baseline.image.data}`} /></figure>}
+              {attached && <figure className="m-0 min-w-0"><figcaption>Ảnh góp ý · {attached.commit.slice(0, 12)} · {attached.device}</figcaption>
+                <img className="w-full" alt="Ảnh gắn vào góp ý" src={`data:${attached.image.mediaType};base64,${attached.image.data}`} /></figure>}
+            </div>
           </Panel>}
           <div className="grid two">
             <Panel title="Artifact"><code className="break-all">{artifact.version}</code></Panel>
             <Panel title="Build Logs"><pre className="overflow-auto max-h-64">{artifact.build}</pre></Panel>
           </div>
           {route === 'preview' && (data.review === 'pending' || data.review === 'approved') && <Panel title="Owner duyệt bản build">
-            <form className="form" onSubmit={async event => {
+            <form id="review-feedback" tabIndex={-1} className="form" onSubmit={async event => {
               event.preventDefault();
               const files = new FormData(event.currentTarget).getAll('references').filter((item): item is File => item instanceof File && !!item.name);
-              if (files.length > 2) { setError('Chọn tối đa 2 ảnh.'); return; }
+              if (files.length + Number(!!attached) > 2) { setError('Chọn tối đa 2 ảnh, tính cả ảnh chụp preview.'); return; }
               try {
                 const references = await Promise.all(files.map(readReference));
+                if (attached) references.unshift(attached.image);
                 if (feedback.trim()) await submit('review', { version: artifact.version, decision: 'changes_requested', feedback, references });
               } catch (cause) { setError((cause as Error).message); }
             }}>
               <label className="field"><span>Ảnh tham khảo · tối đa 2 ảnh PNG/JPEG, 320 KiB và 2048 × 2048 px mỗi ảnh</span>
                 <input type="file" name="references" multiple accept="image/png,image/jpeg" />
               </label>
+              {attached && <small>Ảnh chụp của bản build này sẽ được đính kèm vào yêu cầu sửa.</small>}
               <label className="field"><span>Phản hồi chỉnh sửa</span>
                 <textarea value={feedback} rows={3} maxLength={500} onChange={event => setFeedback(event.target.value)} />
               </label>
@@ -736,7 +803,7 @@ function DeveloperView({ project, route }: { project: Project; route: WorkRoute 
               </div>
             </form>
           </Panel>}
-        </>}
+        </section>}
       </div>}
   </>;
 }
